@@ -30,9 +30,9 @@ class TransformerBlock(nn.Module):
         self.ln1 = nn.LayerNorm(d_model)
         self.ln2 = nn.LayerNorm(d_model)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, attn_mask: torch.Tensor = None) -> torch.Tensor:
         normed = self.ln1(x)
-        x = x + self.attn(normed, normed, normed, need_weights=False)[0]
+        x = x + self.attn(normed, normed, normed, attn_mask=attn_mask, need_weights=False, is_causal=False)[0]
         x = x + self.ff(self.ln2(x))
         return x
 
@@ -79,6 +79,33 @@ class BenchmarkLM(nn.Module):
 
         self._init_weights()
 
+    @staticmethod
+    def _causal_mask(size: int, device: torch.device) -> torch.Tensor:
+        """Standard causal mask: upper triangle = -inf."""
+        return torch.triu(
+            torch.full((size, size), float('-inf'), device=device),
+            diagonal=1,
+        )
+
+    @staticmethod
+    def _prefix_causal_mask(prefix_len: int, total_len: int, device: torch.device) -> torch.Tensor:
+        """Prefix-causal mask: prefix tokens are fully visible, rest is causal.
+
+        Used for late layers where cube tokens are prepended.
+        - Columns 0..prefix_len-1: always visible (no masking)
+        - Columns prefix_len..total_len-1: causal masking among themselves
+        """
+        mask = torch.zeros(total_len, total_len, device=device)
+        # Causal mask for the non-prefix part
+        seq_len = total_len - prefix_len
+        causal_part = torch.triu(
+            torch.full((seq_len, seq_len), float('-inf'), device=device),
+            diagonal=1,
+        )
+        # Bottom-right block: original tokens attending to original tokens (causal)
+        mask[prefix_len:, prefix_len:] = causal_part
+        return mask
+
     def _init_weights(self):
         for m in self.modules():
             if isinstance(m, nn.Linear):
@@ -93,31 +120,37 @@ class BenchmarkLM(nn.Module):
         pos = torch.arange(S, device=input_ids.device).unsqueeze(0)
         x = self.drop(self.embed(input_ids) + self.pos_embed(pos))
 
+        # Causal mask for early layers
+        causal_mask = self._causal_mask(S, x.device)
+
         for block in self.early:
             if self.activation_checkpointing and self.training:
-                x = ckpt_fn(block, x, use_reentrant=False)
+                x = ckpt_fn(block, x, causal_mask, use_reentrant=False)
             else:
-                x = block(x)
+                x = block(x, attn_mask=causal_mask)
 
         if self.has_cube:
-            pooled = x.mean(dim=1)  # (B, d_model)
+            pooled = x.mean(dim=1)
             cube_result = self.cube(pooled)
-            cube_tokens = cube_result.tokens  # (B, K_max, d_model)
+            cube_tokens = cube_result.tokens
             x = torch.cat([cube_tokens, x], dim=1)
+            # Prefix-causal mask: cube tokens fully visible, rest causal
+            K_max = cube_tokens.shape[1]
+            late_mask = self._prefix_causal_mask(K_max, K_max + S, x.device)
         else:
             cube_result = None
+            late_mask = causal_mask  # same mask for late layers
 
         for block in self.late:
             if self.activation_checkpointing and self.training:
-                x = ckpt_fn(block, x, use_reentrant=False)
+                x = ckpt_fn(block, x, late_mask, use_reentrant=False)
             else:
-                x = block(x)
+                x = block(x, attn_mask=late_mask)
 
         if self.has_cube:
-            K_max = cube_tokens.shape[1]
             x = x[:, K_max:, :]
 
-        logits = self.head(self.ln_f(x))  # (B, S, vocab_size)
+        logits = self.head(self.ln_f(x))
         return logits, cube_result
 
     def param_count(self) -> int:
@@ -128,8 +161,9 @@ class BenchmarkLM(nn.Module):
         B, S = input_ids.shape
         pos = torch.arange(S, device=input_ids.device).unsqueeze(0)
         x = self.embed(input_ids) + self.pos_embed(pos)
+        causal_mask = self._causal_mask(S, x.device)
         for block in self.early:
-            x = block(x)
+            x = block(x, attn_mask=causal_mask)
         return x.mean(dim=1)
 
     def vram_estimate(self) -> dict:
