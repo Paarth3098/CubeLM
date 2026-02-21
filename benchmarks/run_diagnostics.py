@@ -14,6 +14,9 @@ Usage:
 
     # Or run on an untrained model (tests that metrics aren't degenerate):
     python benchmarks/run_diagnostics.py --untrained
+
+    # Run at medium scale:
+    python benchmarks/run_diagnostics.py --scale medium --untrained
 """
 
 import argparse
@@ -28,14 +31,19 @@ import torch.nn.functional as F
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from benchmarks.configs import get_ablation_configs, get_model_hparams, MODEL_HPARAMS
+from benchmarks.configs import (
+    get_ablation_configs,
+    get_model_hparams,
+    get_scale_configs,
+    MODEL_HPARAMS,
+)
 from benchmarks.model import BenchmarkLM
 from benchmarks.data import load_random, load_ag_news
 
 
-# ────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────
 # Diagnostic 1: Step Diversity
-# ────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────
 
 @torch.no_grad()
 def diagnose_step_diversity(
@@ -61,6 +69,7 @@ def diagnose_step_diversity(
         if i >= n_batches:
             break
         ids = batch['input_ids'].to(device)
+        ids = ids.clamp(0, model.vocab_size - 1)  # safety clamp
         _, result = model(ids)
         centers = result.all_centers  # (B, K_total, 3)
         tokens = result.tokens  # (B, K_total, d_model)
@@ -91,9 +100,9 @@ def diagnose_step_diversity(
     return {'coord_dist': avg_coord_dist, 'token_sim': avg_token_sim}
 
 
-# ────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────
 # Diagnostic 2: GRU Utilization
-# ────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────
 
 @torch.no_grad()
 def diagnose_gru_utilization(
@@ -125,6 +134,7 @@ def diagnose_gru_utilization(
         if i >= n_batches:
             break
         ids = batch['input_ids'].to(device)
+        ids = ids.clamp(0, model.vocab_size - 1)  # safety clamp
         model(ids)
 
     handle.remove()
@@ -138,9 +148,9 @@ def diagnose_gru_utilization(
     return {'gru_change': avg_change}
 
 
-# ────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────
 # Diagnostic 3: Topology Quality
-# ────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────
 
 @torch.no_grad()
 def diagnose_topology(
@@ -162,6 +172,7 @@ def diagnose_topology(
         if i >= n_batches:
             break
         ids = batch['input_ids'].to(device)
+        ids = ids.clamp(0, model.vocab_size - 1)  # safety clamp
         _, result = model(ids)
         coord_mean = result.all_centers.mean(dim=1).cpu()  # (B, 3)
 
@@ -215,9 +226,9 @@ def diagnose_topology(
     return {'intra_dist': avg_intra, 'inter_dist': avg_inter, 'ratio': ratio}
 
 
-# ────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────
 # Diagnostic 4: Type Routing
-# ────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────
 
 @torch.no_grad()
 def diagnose_type_routing(
@@ -243,6 +254,7 @@ def diagnose_type_routing(
         if i >= n_batches:
             break
         ids = batch['input_ids'].to(device)
+        ids = ids.clamp(0, model.vocab_size - 1)  # safety clamp
         _, result = model(ids)
 
         if result.type_weights is not None:
@@ -284,9 +296,9 @@ def diagnose_type_routing(
     return {'utilization': utilization, 'entropy': entropy}
 
 
-# ────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────
 # Main
-# ────────────────────────────────────────────────────────────────────
+# ──────────────────────────────────────────────────────────────────
 
 def main():
     parser = argparse.ArgumentParser(description='CubeLM v2 Architecture Diagnostics')
@@ -295,7 +307,11 @@ def main():
     parser.add_argument('--untrained', action='store_true',
                         help='Run on untrained model (sanity check)')
     parser.add_argument('--variant', type=str, default='full',
-                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full'])
+                        choices=['vanilla', 'baseline', 'iterative',
+                                 'topo', 'types', 'full'])
+    parser.add_argument('--scale', type=str, default='small',
+                        choices=['small', 'medium', 'large'],
+                        help='Model scale (small/medium/large)')
     parser.add_argument('--device', type=str, default=None)
     parser.add_argument('--n-batches', type=int, default=50)
     args = parser.parse_args()
@@ -307,9 +323,9 @@ def main():
     else:
         device = torch.device('cpu')
 
-    # Build model
-    cube_config = get_ablation_configs()[args.variant]
-    model_hparams = get_model_hparams(args.variant)
+    # Build model using scale-aware config helpers
+    cube_config = get_ablation_configs(args.scale)[args.variant]
+    model_hparams = get_model_hparams(args.variant, args.scale)
     model = BenchmarkLM(cube_config=cube_config, **model_hparams)
 
     if args.checkpoint:
@@ -319,16 +335,19 @@ def main():
 
     model = model.to(device)
 
-    # Data
+    # Data — pass max_vocab_size so token IDs stay within embedding bounds
     vocab_size = model_hparams['vocab_size']
     random_loader = load_random(
         vocab_size=vocab_size, seq_len=256, batch_size=8,
     )
-    ag_loader = load_ag_news(batch_size=8)
+    ag_loader = load_ag_news(
+        batch_size=8,
+        max_vocab_size=vocab_size,
+    )
 
     # Run diagnostics
     print(f"\n{'='*70}")
-    print(f"  Architecture Diagnostics: {args.variant}")
+    print(f"  Architecture Diagnostics: {args.variant} (scale={args.scale})")
     print(f"  {'(untrained)' if args.untrained else '(trained)'}")
     print(f"{'='*70}")
 
