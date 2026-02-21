@@ -49,6 +49,9 @@ def main():
                         help='Enable mixed precision (AMP) training')
     parser.add_argument('--activation-checkpointing', action='store_true',
                         help='Enable activation checkpointing to save memory')
+    parser.add_argument('--skip', type=str, nargs='+', default=[],
+                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full'],
+                        help='Skip specific variants during training')
     args = parser.parse_args()
 
     scales = SCALE_CHOICES if args.scale == 'all' else [args.scale]
@@ -101,6 +104,8 @@ def main():
                 train_args.append('--amp')
             if args.activation_checkpointing:
                 train_args.append('--activation-checkpointing')
+            if args.skip:
+                train_args += ['--skip'] + args.skip
 
             old_argv = sys.argv
             sys.argv = ['train_ablation.py'] + train_args
