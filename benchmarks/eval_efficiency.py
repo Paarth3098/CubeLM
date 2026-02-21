@@ -127,7 +127,7 @@ def benchmark_vram(
     loss.backward()
 
     peak_mb = torch.cuda.max_memory_allocated(device) / 1e6
-    total_mb = torch.cuda.get_device_properties(device).total_mem / 1e6
+    total_mb = torch.cuda.get_device_properties(device).total_memory / 1e6
 
     return {
         'peak_vram_mb': peak_mb,
