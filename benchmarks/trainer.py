@@ -179,6 +179,9 @@ def train(
             model.parameters(), lr=lr, weight_decay=0.1,
         )
 
+    # Store initial LRs for schedule (do NOT read back from pg each step)
+    initial_lrs = [pg['lr'] for pg in optimizer.param_groups]
+
     # AMP: GradScaler only needed for fp16 (bf16 doesn't need loss scaling)
     use_fp16_scaler = use_amp and amp_dtype == torch.float16
     scaler = torch.amp.GradScaler('cuda', enabled=use_fp16_scaler)
@@ -251,10 +254,9 @@ def train(
         if micro_step % gradient_accumulation == 0:
             # LR schedule
             current_lr = _cosine_lr(global_step, warmup_steps, total_steps, lr)
-            for pg in optimizer.param_groups:
-                base = pg.get('lr', lr)
-                ratio = current_lr / lr
-                pg['lr'] = base * ratio  # scale proportionally
+            ratio = current_lr / lr if lr > 0 else 0.0
+            for pg, init_lr in zip(optimizer.param_groups, initial_lrs):
+                pg['lr'] = init_lr * ratio
 
             scaler.unscale_(optimizer)
             nn.utils.clip_grad_norm_(model.parameters(), clip_grad_norm)
