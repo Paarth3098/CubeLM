@@ -37,6 +37,51 @@ class TransformerBlock(nn.Module):
         return x
 
 
+class SequencePooling(nn.Module):
+    """Learned attention pooling: compresses (B, S, d_model) → (B, d_model).
+
+    A single learned query cross-attends over the full sequence to produce
+    a content-aware summary vector. This replaces naive mean pooling which
+    destroys positional structure and dilutes content signal.
+
+    The query learns "what is this sequence about?" — optimized specifically
+    for CubeLM's memory retrieval needs via the gradient path from late layers.
+    """
+
+    def __init__(self, d_model: int, dropout: float = 0.0):
+        super().__init__()
+        self.query = nn.Parameter(torch.randn(1, 1, d_model) * 0.02)
+        self.ln = nn.LayerNorm(d_model)
+        self.key_proj = nn.Linear(d_model, d_model, bias=False)
+        self.value_proj = nn.Linear(d_model, d_model, bias=False)
+        self.out_proj = nn.Linear(d_model, d_model)
+        self.dropout = nn.Dropout(dropout)
+        self.scale = d_model ** -0.5
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """
+        Args:
+            x: (B, S, d_model) — output from early transformer layers
+
+        Returns:
+            pooled: (B, d_model) — content-aware sequence summary
+        """
+        B, S, D = x.shape
+        x_normed = self.ln(x)
+
+        q = self.query.expand(B, 1, D)           # (B, 1, D)
+        k = self.key_proj(x_normed)               # (B, S, D)
+        v = self.value_proj(x_normed)             # (B, S, D)
+
+        # Scaled dot-product attention: query attends over all positions
+        attn = torch.matmul(q, k.transpose(-2, -1)) * self.scale  # (B, 1, S)
+        attn = torch.softmax(attn, dim=-1)
+        attn = self.dropout(attn)
+
+        pooled = torch.matmul(attn, v).squeeze(1)  # (B, D)
+        return self.out_proj(pooled)
+
+
 class BenchmarkLM(nn.Module):
     """Minimal transformer + optional CubeLM v2 for benchmarking.
 
@@ -73,6 +118,7 @@ class BenchmarkLM(nn.Module):
             [TransformerBlock(d_model, n_heads, dropout) for _ in range(n_late)]
         )
         self.cube = CubeLMv2Module(cube_config) if self.has_cube else None
+        self.seq_pool = SequencePooling(d_model, dropout) if self.has_cube else None
         self.head = nn.Linear(d_model, vocab_size, bias=False)
         self.ln_f = nn.LayerNorm(d_model)
         self.drop = nn.Dropout(dropout)
@@ -130,7 +176,7 @@ class BenchmarkLM(nn.Module):
                 x = block(x, attn_mask=causal_mask)
 
         if self.has_cube:
-            pooled = x.mean(dim=1)
+            pooled = self.seq_pool(x)
             cube_result = self.cube(pooled)
             cube_tokens = cube_result.tokens
             x = torch.cat([cube_tokens, x], dim=1)
@@ -164,7 +210,9 @@ class BenchmarkLM(nn.Module):
         causal_mask = self._causal_mask(S, x.device)
         for block in self.early:
             x = block(x, attn_mask=causal_mask)
-        return x.mean(dim=1)
+        if self.seq_pool is not None:
+            return self.seq_pool(x)
+        return x.mean(dim=1)  # fallback for vanilla models
 
     def vram_estimate(self) -> dict:
         """Quick VRAM estimate for params + Adam optimizer state."""
