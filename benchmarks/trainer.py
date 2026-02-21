@@ -18,6 +18,8 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from tqdm import tqdm
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -211,6 +213,9 @@ def train(
         print(f"  activation_checkpointing=enabled")
     print(f"{'='*70}\n")
 
+    pbar = tqdm(total=total_steps, desc=f"Training {variant}", unit="step",
+                dynamic_ncols=True)
+
     while global_step < total_steps:
         # Get next batch (loop over dataset)
         try:
@@ -302,10 +307,15 @@ def train(
                 parts.append(f"k={cube_result.k_values.float().mean():.1f}"
                              if cube_result is not None else "k=N/A")
                 parts.append(f"lr={current_lr:.2e}")
-                print('  ' + ' | '.join(parts))
+                tqdm.write('  ' + ' | '.join(parts))
 
             accumulated_loss = 0.0
             global_step += 1
+            pbar.update(1)
+            pbar.set_postfix_str(
+                f"lm={avg_lm:.4f} lr={current_lr:.2e}"
+                + (f" ppl={metrics.eval_ppls[-1]:.1f}" if metrics.eval_ppls else "")
+            )
 
             # Eval
             if eval_loader and global_step % eval_every == 0:
@@ -314,8 +324,8 @@ def train(
                 metrics.eval_steps.append(global_step)
                 metrics.eval_losses.append(ev['eval_loss'])
                 metrics.eval_ppls.append(ev['eval_ppl'])
-                print(f"  >>> EVAL step {global_step}: "
-                      f"loss={ev['eval_loss']:.4f} ppl={ev['eval_ppl']:.2f}")
+                tqdm.write(f"  >>> EVAL step {global_step}: "
+                           f"loss={ev['eval_loss']:.4f} ppl={ev['eval_ppl']:.2f}")
 
             # Save
             if global_step % save_every == 0:
@@ -327,8 +337,9 @@ def train(
                     'model': model.state_dict(),
                     'optimizer': optimizer.state_dict(),
                 }, ckpt_path)
-                print(f"  >>> Saved {ckpt_path}")
+                tqdm.write(f"  >>> Saved {ckpt_path}")
 
+    pbar.close()
     metrics.total_time_s = time.time() - start_time
 
     # Final eval
