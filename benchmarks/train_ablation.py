@@ -49,6 +49,9 @@ def main():
     parser.add_argument('--variant', type=str, default=None,
                         choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full'],
                         help='Train a specific variant (default: all)')
+    parser.add_argument('--skip', type=str, nargs='+', default=[],
+                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full'],
+                        help='Skip specific variants (e.g. --skip vanilla baseline)')
     parser.add_argument('--dataset', type=str, default='wikitext-2',
                         choices=['wikitext-2', 'wikitext-103', 'random'],
                         help='Training dataset')
@@ -143,7 +146,14 @@ def main():
     if args.variant:
         variants = {args.variant: all_configs[args.variant]}
     else:
-        variants = all_configs
+        variants = {k: v for k, v in all_configs.items() if k not in args.skip}
+
+    if not variants:
+        print("No variants to train (all skipped).")
+        return
+
+    if args.skip:
+        print(f"Skipping variants: {', '.join(args.skip)}")
 
     # Train each variant
     results = {}
