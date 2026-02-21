@@ -40,7 +40,7 @@ from benchmarks.configs import (
     get_scale_configs,
 )
 from benchmarks.model import BenchmarkLM
-from benchmarks.data import load_wikitext, load_random
+from benchmarks.data import load_wikitext, load_random, load_pile_streaming
 from benchmarks.trainer import train
 
 
@@ -53,10 +53,10 @@ def main():
                         choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full'],
                         help='Skip specific variants (e.g. --skip vanilla baseline)')
     parser.add_argument('--dataset', type=str, default='wikitext-2',
-                        choices=['wikitext-2', 'wikitext-103', 'random'],
+                        choices=['wikitext-2', 'wikitext-103', 'random', 'slimpajama'],
                         help='Training dataset')
     parser.add_argument('--scale', type=str, default='small',
-                        choices=['small', 'medium', 'large'],
+                        choices=['small', 'medium', 'large', 'max8gb'],
                         help='Model/training scale (default: small)')
     parser.add_argument('--amp', action='store_true',
                         help='Enable mixed precision training (bfloat16)')
@@ -122,6 +122,32 @@ def main():
         )
         eval_loader = load_wikitext(
             variant=variant, split='validation',
+            seq_len=tp['seq_len'], batch_size=tp['batch_size'],
+            max_vocab_size=vocab_size,
+        )
+        if train_loader is None:
+            print("Falling back to random data")
+            train_loader = load_random(
+                vocab_size=vocab_size,
+                seq_len=tp['seq_len'],
+                batch_size=tp['batch_size'],
+            )
+            eval_loader = load_random(
+                vocab_size=vocab_size,
+                seq_len=tp['seq_len'],
+                batch_size=tp['batch_size'],
+                n_samples=500,
+            )
+    elif args.dataset == 'slimpajama':
+        train_loader = load_pile_streaming(
+            split='train',
+            seq_len=tp['seq_len'],
+            batch_size=tp['batch_size'],
+            max_vocab_size=vocab_size,
+        )
+        # For eval, use a small wikitext-2 validation set
+        eval_loader = load_wikitext(
+            variant='2', split='validation',
             seq_len=tp['seq_len'], batch_size=tp['batch_size'],
             max_vocab_size=vocab_size,
         )

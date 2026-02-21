@@ -229,6 +229,103 @@ def load_random(
                       drop_last=True, num_workers=0)
 
 
+class StreamingTextDataset(torch.utils.data.IterableDataset):
+    """Streams tokens from HuggingFace datasets, chunking into fixed-length sequences.
+
+    Never loads the full dataset into memory. Each batch is fresh data
+    pulled on-the-fly from a 627B+ token corpus.
+    """
+
+    def __init__(self, hf_dataset_iter, tokenizer, seq_len: int,
+                 max_vocab_size: Optional[int] = None):
+        self.dataset_iter = hf_dataset_iter
+        self.tokenizer = tokenizer
+        self.seq_len = seq_len
+        self.max_vocab_size = max_vocab_size
+
+    def __iter__(self):
+        buffer = []
+        for example in self.dataset_iter:
+            text = example.get('text', '')
+            if not text or not text.strip():
+                continue
+            ids = self.tokenizer.encode(text, add_special_tokens=False)
+            if self.max_vocab_size:
+                ids = [min(t, self.max_vocab_size - 1) for t in ids]
+            buffer.extend(ids)
+
+            while len(buffer) >= self.seq_len:
+                chunk = torch.tensor(buffer[:self.seq_len], dtype=torch.long)
+                buffer = buffer[self.seq_len:]
+                yield {'input_ids': chunk, 'labels': chunk}
+
+
+def load_pile_streaming(
+    split: str = 'train',
+    seq_len: int = 256,
+    batch_size: int = 4,
+    tokenizer_name: str = 'gpt2',
+    max_vocab_size: Optional[int] = None,
+    dataset_name: str = 'cerebras/SlimPajama-627B',
+) -> Optional[DataLoader]:
+    """Stream from SlimPajama (627B tokens) or similar large corpus.
+
+    No download required — data streams on-the-fly via HuggingFace.
+    Falls back to monology/pile-uncopyrighted if SlimPajama unavailable.
+
+    Args:
+        split: 'train' or 'validation'
+        seq_len: sequence length per chunk
+        batch_size: batch size
+        tokenizer_name: HuggingFace tokenizer
+        max_vocab_size: clamp token IDs to this max
+        dataset_name: HuggingFace dataset identifier
+    """
+    hf = _try_import_datasets()
+    tok = _get_tokenizer(tokenizer_name)
+    if hf is None or tok is None:
+        print("[data] Cannot load streaming dataset: install datasets + transformers")
+        return None
+
+    # Try primary dataset, fall back to alternatives
+    datasets_to_try = [
+        dataset_name,
+        'monology/pile-uncopyrighted',
+    ]
+
+    ds = None
+    for ds_name in datasets_to_try:
+        try:
+            print(f"[data] Streaming from {ds_name} ({split})...")
+            ds = hf.load_dataset(ds_name, split=split, streaming=True, trust_remote_code=True)
+            print(f"[data] Connected to {ds_name} ✓")
+            break
+        except Exception as e:
+            print(f"[data] Failed to load {ds_name}: {e}")
+            continue
+
+    if ds is None:
+        print("[data] All streaming datasets failed. Use --dataset wikitext-103 instead.")
+        return None
+
+    # Shuffle with a buffer for diversity
+    ds = ds.shuffle(seed=42, buffer_size=10_000)
+
+    streaming_dataset = StreamingTextDataset(
+        hf_dataset_iter=ds,
+        tokenizer=tok,
+        seq_len=seq_len,
+        max_vocab_size=max_vocab_size,
+    )
+
+    return DataLoader(
+        streaming_dataset,
+        batch_size=batch_size,
+        num_workers=0,  # streaming doesn't benefit from workers
+        drop_last=True,
+    )
+
+
 def collate_labeled(batch):
     """Custom collate for labeled datasets (AG News, etc.)."""
     return {

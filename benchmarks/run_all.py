@@ -29,7 +29,7 @@ import torch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
-SCALE_CHOICES = ['small', 'medium', 'large']
+SCALE_CHOICES = ['small', 'medium', 'large', 'max8gb']
 
 
 def main():
@@ -39,7 +39,7 @@ def main():
     parser.add_argument('--skip-training', action='store_true',
                         help='Skip ablation training, run diagnostics only')
     parser.add_argument('--dataset', type=str, default='wikitext-2',
-                        choices=['wikitext-2', 'wikitext-103', 'random'])
+                        choices=['wikitext-2', 'wikitext-103', 'random', 'slimpajama'])
     parser.add_argument('--save-dir', type=str, default='checkpoints/ablation')
     parser.add_argument('--device', type=str, default=None)
     parser.add_argument('--scale', type=str, default='small',
