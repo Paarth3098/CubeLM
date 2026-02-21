@@ -154,17 +154,22 @@ def train(
     model = model.to(device)
     model.train()
 
-    # Optimizer with separate param groups
-    optimizer = torch.optim.AdamW([
-        {'params': list(model.cube.grid_params()), 'lr': lr * 0.1,
-         'weight_decay': 0.0},
-        {'params': list(model.cube.gru_params()), 'lr': lr * 0.5},
-        {'params': list(model.cube.controller_params()), 'lr': lr},
-        {'params': [
-            p for n, p in model.named_parameters()
-            if 'cube' not in n
-        ], 'lr': lr, 'weight_decay': 0.1},
-    ])
+    # Optimizer — separate param groups for cube vs transformer
+    if cube_config is not None and model.has_cube:
+        optimizer = torch.optim.AdamW([
+            {'params': list(model.cube.grid_params()), 'lr': lr * 0.1,
+             'weight_decay': 0.0},
+            {'params': list(model.cube.gru_params()), 'lr': lr * 0.5},
+            {'params': list(model.cube.controller_params()), 'lr': lr},
+            {'params': [
+                p for n, p in model.named_parameters()
+                if 'cube' not in n
+            ], 'lr': lr, 'weight_decay': 0.1},
+        ])
+    else:
+        optimizer = torch.optim.AdamW(
+            model.parameters(), lr=lr, weight_decay=0.1,
+        )
 
     topo_loss_fn = TopologicalLoss()
     spec_loss_fn = TypeSpecializationLoss()
@@ -204,13 +209,18 @@ def train(
             ids[:, 1:].reshape(-1),
         )
 
-        # Aux losses
-        pooled = model.encode(ids)
-        aux = _compute_aux_losses(
-            cube_result, pooled, cube_config,
-            topo_loss_fn, spec_loss_fn, global_step,
-        )
-        aux_total = sum(v for k, v in aux.items() if not k.startswith('_'))
+        # Aux losses (only for CubeLM variants)
+        if cube_config is not None and cube_result is not None:
+            pooled = model.encode(ids)
+            aux = _compute_aux_losses(
+                cube_result, pooled, cube_config,
+                topo_loss_fn, spec_loss_fn, global_step,
+            )
+            aux_total = sum(v for k, v in aux.items() if not k.startswith('_'))
+        else:
+            aux = {}
+            aux_total = 0.0
+
         total_loss = (lm_loss + aux_total) / gradient_accumulation
 
         total_loss.backward()
@@ -243,12 +253,16 @@ def train(
 
             metrics.coord_spreads.append(
                 cube_result.all_centers.std(dim=0).mean().item()
+                if cube_result is not None else 0.0
             )
 
             # Step coord divergence
-            K = cube_config.K_per_step
-            n_steps = cube_config.n_retrieval_steps
-            if cube_config.use_iterative_retrieval and n_steps > 1:
+            K = cube_config.K_per_step if cube_config else 0
+            n_steps = cube_config.n_retrieval_steps if cube_config else 0
+            if (cube_config is not None
+                    and cube_config.use_iterative_retrieval
+                    and n_steps > 1
+                    and cube_result is not None):
                 c = cube_result.all_centers.detach()
                 diff = (c[:, :K] - c[:, K:2*K]).abs().mean().item()
                 metrics.step_coord_diffs.append(diff)
@@ -257,11 +271,12 @@ def train(
             if global_step % log_every == 0:
                 parts = [f"step {global_step:5d}",
                          f"lm={avg_lm:.4f}"]
-                if cube_config.use_topological_loss:
+                if cube_config is not None and cube_config.use_topological_loss:
                     parts.append(f"topo={topo_val:.4f}")
-                if cube_config.use_memory_types:
+                if cube_config is not None and cube_config.use_memory_types:
                     parts.append(f"ent={ent_val:.3f}")
-                parts.append(f"k={cube_result.k_values.float().mean():.1f}")
+                parts.append(f"k={cube_result.k_values.float().mean():.1f}"
+                             if cube_result is not None else "k=N/A")
                 parts.append(f"lr={current_lr:.2e}")
                 print('  ' + ' | '.join(parts))
 

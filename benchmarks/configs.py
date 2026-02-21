@@ -65,12 +65,27 @@ TRAIN_HPARAMS = dict(
 )
 
 
-# ── 5 Ablation Variants ──
+# ── Vanilla transformer model hparams ──
+# Uses more layers (3+3=6) instead of cube (2+2=4 + cube) to match param count.
+VANILLA_HPARAMS = dict(
+    vocab_size=32000,
+    d_model=256,
+    n_heads=4,
+    n_early=3,
+    n_late=3,
+    dropout=0.1,
+)
+
+
+# ── 6 Ablation Variants ──
 
 def get_ablation_configs():
-    """Return dict of variant_name -> CubeLMv2Config."""
+    """Return dict of variant_name -> CubeLMv2Config (None for vanilla)."""
     return {
-        # A: Baseline (v1 behavior) — single-shot, no topo, no types
+        # Vanilla: pure transformer, NO cube, extra layers to match params
+        'vanilla': None,
+
+        # A: CubeLM v1 behavior — single-shot, no topo, no types
         'baseline': _CUBE_BASE,
 
         # B: +Iterative retrieval only
@@ -103,3 +118,14 @@ def get_ablation_configs():
             use_memory_types=True,
         ),
     }
+
+
+def get_model_hparams(variant: str) -> dict:
+    """Return model hparams for a variant.
+
+    Vanilla gets extra layers to match the param count of CubeLM variants.
+    All CubeLM variants share the same transformer config.
+    """
+    if variant == 'vanilla':
+        return VANILLA_HPARAMS
+    return MODEL_HPARAMS

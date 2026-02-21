@@ -37,11 +37,14 @@ class TransformerBlock(nn.Module):
 
 
 class BenchmarkLM(nn.Module):
-    """Minimal transformer + CubeLM v2 for benchmarking.
+    """Minimal transformer + optional CubeLM v2 for benchmarking.
 
-    Architecture:
+    Architecture (with cube):
       embed -> n_early layers -> pool -> CubeLM v2 -> prepend tokens
       -> n_late layers -> head
+
+    Architecture (vanilla, cube_config=None):
+      embed -> (n_early + n_late) layers -> head
     """
 
     def __init__(
@@ -51,12 +54,13 @@ class BenchmarkLM(nn.Module):
         n_heads: int,
         n_early: int,
         n_late: int,
-        cube_config: CubeLMv2Config,
+        cube_config: CubeLMv2Config = None,
         dropout: float = 0.0,
     ):
         super().__init__()
         self.d_model = d_model
         self.vocab_size = vocab_size
+        self.has_cube = cube_config is not None
         self.embed = nn.Embedding(vocab_size, d_model)
         self.pos_embed = nn.Embedding(4096, d_model)  # max seq len
         self.early = nn.ModuleList(
@@ -65,7 +69,7 @@ class BenchmarkLM(nn.Module):
         self.late = nn.ModuleList(
             [TransformerBlock(d_model, n_heads, dropout) for _ in range(n_late)]
         )
-        self.cube = CubeLMv2Module(cube_config)
+        self.cube = CubeLMv2Module(cube_config) if self.has_cube else None
         self.head = nn.Linear(d_model, vocab_size, bias=False)
         self.ln_f = nn.LayerNorm(d_model)
         self.drop = nn.Dropout(dropout)
@@ -89,17 +93,20 @@ class BenchmarkLM(nn.Module):
         for block in self.early:
             x = block(x)
 
-        pooled = x.mean(dim=1)  # (B, d_model)
-        cube_result = self.cube(pooled)
-
-        cube_tokens = cube_result.tokens  # (B, K_max, d_model)
-        x = torch.cat([cube_tokens, x], dim=1)
+        if self.has_cube:
+            pooled = x.mean(dim=1)  # (B, d_model)
+            cube_result = self.cube(pooled)
+            cube_tokens = cube_result.tokens  # (B, K_max, d_model)
+            x = torch.cat([cube_tokens, x], dim=1)
+        else:
+            cube_result = None
 
         for block in self.late:
             x = block(x)
 
-        K_max = cube_tokens.shape[1]
-        x = x[:, K_max:, :]
+        if self.has_cube:
+            K_max = cube_tokens.shape[1]
+            x = x[:, K_max:, :]
 
         logits = self.head(self.ln_f(x))  # (B, S, vocab_size)
         return logits, cube_result
@@ -115,3 +122,7 @@ class BenchmarkLM(nn.Module):
         for block in self.early:
             x = block(x)
         return x.mean(dim=1)
+
+    @property
+    def is_vanilla(self) -> bool:
+        return not self.has_cube

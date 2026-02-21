@@ -19,7 +19,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from benchmarks.configs import get_ablation_configs, MODEL_HPARAMS
+from benchmarks.configs import get_ablation_configs, get_model_hparams, MODEL_HPARAMS
 from benchmarks.model import BenchmarkLM
 
 
@@ -139,7 +139,7 @@ def benchmark_vram(
 def main():
     parser = argparse.ArgumentParser(description='CubeLM v2 Efficiency Benchmarks')
     parser.add_argument('--variant', type=str, default=None,
-                        choices=['baseline', 'iterative', 'topo', 'types', 'full'])
+                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full'])
     parser.add_argument('--batch-size', type=int, default=8)
     parser.add_argument('--seq-len', type=int, default=256)
     parser.add_argument('--device', type=str, default=None)
@@ -170,7 +170,8 @@ def main():
     print(f"  {'-'*78}")
 
     for name, cube_config in variants.items():
-        model = BenchmarkLM(cube_config=cube_config, **MODEL_HPARAMS).to(device)
+        model_hparams = get_model_hparams(name)
+        model = BenchmarkLM(cube_config=cube_config, **model_hparams).to(device)
         params = model.param_count()
 
         fwd = benchmark_throughput(

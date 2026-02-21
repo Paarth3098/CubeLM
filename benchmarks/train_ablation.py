@@ -30,7 +30,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from benchmarks.configs import get_ablation_configs, MODEL_HPARAMS, TRAIN_HPARAMS
+from benchmarks.configs import get_ablation_configs, get_model_hparams, TRAIN_HPARAMS
 from benchmarks.model import BenchmarkLM
 from benchmarks.data import load_wikitext, load_random
 from benchmarks.trainer import train
@@ -39,7 +39,7 @@ from benchmarks.trainer import train
 def main():
     parser = argparse.ArgumentParser(description='CubeLM v2 Ablation Study')
     parser.add_argument('--variant', type=str, default=None,
-                        choices=['baseline', 'iterative', 'topo', 'types', 'full'],
+                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full'],
                         help='Train a specific variant (default: all)')
     parser.add_argument('--dataset', type=str, default='wikitext-2',
                         choices=['wikitext-2', 'wikitext-103', 'random'],
@@ -75,14 +75,16 @@ def main():
 
     # Data
     print(f"\nLoading dataset: {args.dataset}")
+    vocab_size = 32000  # same across all variants
+
     if args.dataset == 'random':
         train_loader = load_random(
-            vocab_size=MODEL_HPARAMS['vocab_size'],
+            vocab_size=vocab_size,
             seq_len=tp['seq_len'],
             batch_size=tp['batch_size'],
         )
         eval_loader = load_random(
-            vocab_size=MODEL_HPARAMS['vocab_size'],
+            vocab_size=vocab_size,
             seq_len=tp['seq_len'],
             batch_size=tp['batch_size'],
             n_samples=500,
@@ -100,12 +102,12 @@ def main():
         if train_loader is None:
             print("Falling back to random data")
             train_loader = load_random(
-                vocab_size=MODEL_HPARAMS['vocab_size'],
+                vocab_size=vocab_size,
                 seq_len=tp['seq_len'],
                 batch_size=tp['batch_size'],
             )
             eval_loader = load_random(
-                vocab_size=MODEL_HPARAMS['vocab_size'],
+                vocab_size=vocab_size,
                 seq_len=tp['seq_len'],
                 batch_size=tp['batch_size'],
                 n_samples=500,
@@ -125,16 +127,20 @@ def main():
     for name, cube_config in variants.items():
         print(f"\n{'#'*70}")
         print(f"  VARIANT: {name}")
-        print(f"  iterative={cube_config.use_iterative_retrieval} | "
-              f"topo={cube_config.use_topological_loss} | "
-              f"types={cube_config.use_memory_types}")
+        if cube_config is None:
+            print(f"  VANILLA transformer (no CubeLM)")
+        else:
+            print(f"  iterative={cube_config.use_iterative_retrieval} | "
+                  f"topo={cube_config.use_topological_loss} | "
+                  f"types={cube_config.use_memory_types}")
         print(f"{'#'*70}")
 
         torch.manual_seed(args.seed)  # same init for all variants
 
+        model_hparams = get_model_hparams(name)
         model = BenchmarkLM(
             cube_config=cube_config,
-            **MODEL_HPARAMS,
+            **model_hparams,
         )
 
         metrics = train(

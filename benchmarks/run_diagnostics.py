@@ -28,7 +28,7 @@ import torch.nn.functional as F
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from benchmarks.configs import get_ablation_configs, MODEL_HPARAMS
+from benchmarks.configs import get_ablation_configs, get_model_hparams, MODEL_HPARAMS
 from benchmarks.model import BenchmarkLM
 from benchmarks.data import load_random, load_ag_news
 
@@ -295,7 +295,7 @@ def main():
     parser.add_argument('--untrained', action='store_true',
                         help='Run on untrained model (sanity check)')
     parser.add_argument('--variant', type=str, default='full',
-                        choices=['baseline', 'iterative', 'topo', 'types', 'full'])
+                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full'])
     parser.add_argument('--device', type=str, default=None)
     parser.add_argument('--n-batches', type=int, default=50)
     args = parser.parse_args()
@@ -309,7 +309,8 @@ def main():
 
     # Build model
     cube_config = get_ablation_configs()[args.variant]
-    model = BenchmarkLM(cube_config=cube_config, **MODEL_HPARAMS)
+    model_hparams = get_model_hparams(args.variant)
+    model = BenchmarkLM(cube_config=cube_config, **model_hparams)
 
     if args.checkpoint:
         ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=True)
@@ -319,8 +320,9 @@ def main():
     model = model.to(device)
 
     # Data
+    vocab_size = model_hparams['vocab_size']
     random_loader = load_random(
-        vocab_size=MODEL_HPARAMS['vocab_size'], seq_len=256, batch_size=8,
+        vocab_size=vocab_size, seq_len=256, batch_size=8,
     )
     ag_loader = load_ag_news(batch_size=8)
 

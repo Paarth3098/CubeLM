@@ -25,7 +25,7 @@ from torch.utils.data import DataLoader
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from benchmarks.configs import get_ablation_configs, MODEL_HPARAMS
+from benchmarks.configs import get_ablation_configs, get_model_hparams, MODEL_HPARAMS
 from benchmarks.model import BenchmarkLM
 from benchmarks.data import load_wikitext, load_random
 
@@ -123,7 +123,7 @@ def main():
     parser.add_argument('--checkpoint', type=str, default=None,
                         help='Path to model checkpoint')
     parser.add_argument('--variant', type=str, default='full',
-                        choices=['baseline', 'iterative', 'topo', 'types', 'full'])
+                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full'])
     parser.add_argument('--datasets', type=str, default='wikitext-2',
                         help='Comma-separated: wikitext-2,wikitext-103')
     parser.add_argument('--device', type=str, default=None)
@@ -142,7 +142,8 @@ def main():
 
     # Build model
     cube_config = get_ablation_configs()[args.variant]
-    model = BenchmarkLM(cube_config=cube_config, **MODEL_HPARAMS)
+    model_hparams = get_model_hparams(args.variant)
+    model = BenchmarkLM(cube_config=cube_config, **model_hparams)
 
     if args.checkpoint:
         ckpt = torch.load(args.checkpoint, map_location='cpu', weights_only=True)
