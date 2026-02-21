@@ -9,7 +9,7 @@ import pytest
 import torch
 
 from cubelm import CubeLMv2Config, CubeLMv2Module
-from cubelm.iterative_controller import IterativeController
+from cubelm.iterative_controller import IterativeController, IterativeResult
 from cubelm.hash_grid import MultiResHashGrid
 from cubelm.conditioner import QueryConditioner
 from cubelm.extractor import SubCubeExtractor
@@ -22,20 +22,20 @@ class TestIterativeControllerShapes:
     def test_predict_centers_shape(self, tiny_config, device):
         ctrl = IterativeController(tiny_config).to(device)
         ctx = torch.randn(4, tiny_config.d_model, device=device)
-        centers = ctrl._predict_centers(ctx)
+        centers = ctrl.predict_centers(ctx)
         assert centers.shape == (4, tiny_config.K_per_step, 3)
 
     def test_predict_centers_in_bounds(self, tiny_config, device):
         ctrl = IterativeController(tiny_config).to(device)
         ctx = torch.randn(4, tiny_config.d_model, device=device)
-        centers = ctrl._predict_centers(ctx)
+        centers = ctrl.predict_centers(ctx)
         assert centers.min() >= 0.05 - 1e-6
         assert centers.max() <= 0.95 + 1e-6
 
     def test_predict_k_shape(self, tiny_config, device):
         ctrl = IterativeController(tiny_config).to(device)
         ctx = torch.randn(4, tiny_config.d_model, device=device)
-        k = ctrl._predict_k(ctx)
+        k = ctrl.predict_k(ctx)
         assert k.shape == (4,)
         assert k.min() >= tiny_config.K_min
         assert k.max() <= tiny_config.K_max
@@ -55,12 +55,18 @@ class TestIterativeControllerShapes:
         ).to(device)
 
         pooled = torch.randn(4, tiny_config.d_model, device=device)
-        tokens, centers, k_vals = ctrl(pooled, grid, ext, cond, pool)
+
+        def extract_fn(centers, context):
+            patches = ext(grid, centers, context, cond)
+            tokens = pool(patches)
+            return tokens, {}
+
+        result = ctrl(pooled, extract_fn)
 
         K_total = tiny_config.K_per_step * tiny_config.n_retrieval_steps
-        assert tokens.shape == (4, K_total, tiny_config.d_model)
-        assert centers.shape == (4, K_total, 3)
-        assert k_vals.shape == (4,)
+        assert result.all_tokens.shape == (4, K_total, tiny_config.d_model)
+        assert result.all_centers.shape == (4, K_total, 3)
+        assert result.k_values.shape == (4,)
 
 
 class TestContextDivergence:
@@ -76,9 +82,9 @@ class TestContextDivergence:
         contexts = [context.detach().clone()]
 
         for step in range(module.controller.n_steps):
-            centers = module.controller._predict_centers(context)
-            patches, _, _ = module._extract_typed(centers, context)
-            tokens = module.pooling(patches)
+            centers = module.controller.predict_centers(context)
+            patches, _, _ = module._extract_patches(centers, context)
+            tokens = module._pool_patches(patches)
             summary = tokens.mean(dim=1)
             context = module.controller.context_gru(summary, context)
             contexts.append(context.detach().clone())
@@ -100,10 +106,10 @@ class TestCoordinateDivergence:
         step_centers = []
 
         for step in range(module.controller.n_steps):
-            centers = module.controller._predict_centers(context)
+            centers = module.controller.predict_centers(context)
             step_centers.append(centers.detach().clone())
-            patches, _, _ = module._extract_typed(centers, context)
-            tokens = module.pooling(patches)
+            patches, _, _ = module._extract_patches(centers, context)
+            tokens = module._pool_patches(patches)
             summary = tokens.mean(dim=1)
             context = module.controller.context_gru(summary, context)
 
