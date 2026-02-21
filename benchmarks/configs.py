@@ -199,14 +199,14 @@ MODEL_HPARAMS_MAX8GB = dict(
 
 TRAIN_HPARAMS_MAX8GB = dict(
     seq_len=256,
-    batch_size=4,               # smaller batch, more grad_accum
+    batch_size=4,               # micro-batch (VRAM limited)
     gradient_accumulation=8,    # effective batch = 32
     lr=1.5e-4,                  # lower LR for larger model
     weight_decay=0.1,
-    total_steps=10_000,
-    warmup_steps=500,
-    eval_every=500,
-    save_every=2000,
+    total_steps=50_000,         # ~410M tokens (1.14 tok/param for 350M)
+    warmup_steps=2_000,         # 4% warmup ratio
+    eval_every=1_000,           # 50 eval points across training
+    save_every=10_000,          # 5 checkpoints
     clip_grad_norm=1.0,
     seed=42,
 )
