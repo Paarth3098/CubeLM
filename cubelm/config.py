@@ -38,6 +38,9 @@ class CubeLMv2Config:
     use_dynamic_k: bool = True
     K_min: int = 1
 
+    # ── Causal Segments ──
+    n_causal_segments: int = 4        # segments for causal memory (min 2 when cube enabled)
+
     # ── Topological Loss (NEW) ──
     use_topological_loss: bool = True
     topo_loss_weight: float = 0.01

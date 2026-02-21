@@ -1,5 +1,4 @@
-"""
-Shared model definition for benchmarks.
+"""Shared model definition for benchmarks.
 
 TinySphereLM: a minimal transformer + CubeLM v2 module.
 Small enough to train on an 8GB RTX 3060 Ti, big enough
@@ -9,6 +8,7 @@ to show whether the architecture features work.
 import torch
 import torch.nn as nn
 from torch.utils.checkpoint import checkpoint as ckpt_fn
+from typing import List, Optional
 
 from cubelm import CubeLMv2Config, CubeLMv2Module, CubeResult
 
@@ -38,13 +38,13 @@ class TransformerBlock(nn.Module):
 
 
 class SequencePooling(nn.Module):
-    """Learned attention pooling: compresses (B, S, d_model) → (B, d_model).
+    """Learned attention pooling: compresses (B, S, d_model) -> (B, d_model).
 
     A single learned query cross-attends over the full sequence to produce
     a content-aware summary vector. This replaces naive mean pooling which
     destroys positional structure and dilutes content signal.
 
-    The query learns "what is this sequence about?" — optimized specifically
+    The query learns "what is this sequence about?" -- optimized specifically
     for CubeLM's memory retrieval needs via the gradient path from late layers.
     """
 
@@ -61,10 +61,10 @@ class SequencePooling(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """
         Args:
-            x: (B, S, d_model) — output from early transformer layers
+            x: (B, S, d_model) -- output from early transformer layers
 
         Returns:
-            pooled: (B, d_model) — content-aware sequence summary
+            pooled: (B, d_model) -- content-aware sequence summary
         """
         B, S, D = x.shape
         x_normed = self.ln(x)
@@ -85,12 +85,16 @@ class SequencePooling(nn.Module):
 class BenchmarkLM(nn.Module):
     """Minimal transformer + optional CubeLM v2 for benchmarking.
 
-    Architecture (with cube):
-      embed -> n_early layers -> pool -> CubeLM v2 -> prepend tokens
-      -> n_late layers -> head
+    Architecture (with cube, causal segments):
+      embed -> n_early layers (causal)
+      -> split into N segments
+      -> for each segment s > 0: pool(segments 0..s-1) -> CubeLM -> cube_tokens_s
+      -> prepend [cube_1 | cube_2 | ... | cube_{N-1}] to sequence
+      -> n_late layers (causal segment mask)
+      -> strip cube tokens -> head
 
     Architecture (vanilla, cube_config=None):
-      embed -> (n_early + n_late) layers -> head
+      embed -> (n_early + n_late) layers (causal) -> head
     """
 
     def __init__(
@@ -134,22 +138,71 @@ class BenchmarkLM(nn.Module):
         )
 
     @staticmethod
-    def _prefix_causal_mask(prefix_len: int, total_len: int, device: torch.device) -> torch.Tensor:
-        """Prefix-causal mask: prefix tokens are fully visible, rest is causal.
+    def _causal_segment_mask(
+        n_seg: int,
+        seg_size: int,
+        K: int,
+        S: int,
+        device: torch.device,
+    ) -> torch.Tensor:
+        """Build attention mask for causal segments.
 
-        Used for late layers where cube tokens are prepended.
-        - Columns 0..prefix_len-1: always visible (no masking)
-        - Columns prefix_len..total_len-1: causal masking among themselves
+        Layout: [cube_0 | cube_1 | ... | cube_{n-2} | tok_0 | tok_1 | ... | tok_{S-1}]
+
+        There are (n_seg - 1) cube groups. Cube group g is derived from
+        pooling segments 0..g. Each cube group has K tokens.
+
+        Visibility rules:
+          - cube_g sees: cube_0..g + original tokens from segments 0..g
+          - original pos in segment s sees: cube_0..s-1 + causal original tokens
+          - segment 0 sees NO cube tokens (zero leakage guarantee)
+
+        Args:
+            n_seg: number of causal segments (must be >= 2)
+            seg_size: tokens per segment (S // n_seg)
+            K: cube tokens per group (K_max from CubeLM)
+            S: total sequence length
+            device: torch device
         """
-        mask = torch.zeros(total_len, total_len, device=device)
-        # Causal mask for the non-prefix part
-        seq_len = total_len - prefix_len
-        causal_part = torch.triu(
-            torch.full((seq_len, seq_len), float('-inf'), device=device),
+        n_cube_groups = n_seg - 1
+        total_cube = n_cube_groups * K
+        total = total_cube + S
+
+        # Start fully masked
+        mask = torch.full((total, total), float('-inf'), device=device)
+
+        # 1. Cube-to-cube: cube_g sees cube groups 0..g
+        for g in range(n_cube_groups):
+            row_start = g * K
+            row_end = (g + 1) * K
+            col_end = (g + 1) * K  # all groups up to and including g
+            mask[row_start:row_end, :col_end] = 0.0
+
+        # 2. Cube-to-original: cube_g sees original tokens from segments 0..g
+        for g in range(n_cube_groups):
+            row_start = g * K
+            row_end = (g + 1) * K
+            # Segments 0..g end at (g+1)*seg_size (clamped to S)
+            orig_end = min((g + 1) * seg_size, S)
+            mask[row_start:row_end, total_cube:total_cube + orig_end] = 0.0
+
+        # 3. Original-to-cube: segment s (s >= 1) sees cube groups 0..s-1
+        for s in range(1, n_seg):
+            seg_orig_start = s * seg_size
+            seg_orig_end = min((s + 1) * seg_size, S) if s < n_seg - 1 else S
+            row_start = total_cube + seg_orig_start
+            row_end = total_cube + seg_orig_end
+            # Cube groups 0..s-1 = first s*K cube columns
+            cube_col_end = s * K
+            mask[row_start:row_end, :cube_col_end] = 0.0
+
+        # 4. Original-to-original: standard causal mask
+        causal = torch.triu(
+            torch.full((S, S), float('-inf'), device=device),
             diagonal=1,
         )
-        # Bottom-right block: original tokens attending to original tokens (causal)
-        mask[prefix_len:, prefix_len:] = causal_part
+        mask[total_cube:, total_cube:] = causal
+
         return mask
 
     def _init_weights(self):
@@ -160,6 +213,24 @@ class BenchmarkLM(nn.Module):
                     nn.init.zeros_(m.bias)
             elif isinstance(m, nn.Embedding):
                 nn.init.normal_(m.weight, std=0.02)
+
+    def _merge_cube_results(self, cube_results: List[CubeResult]) -> CubeResult:
+        """Merge CubeResults from multiple causal segments into one.
+
+        Tokens and centers are concatenated across segments.
+        k_values are summed. Type info uses the last segment (richest context).
+        """
+        if len(cube_results) == 1:
+            return cube_results[0]
+
+        return CubeResult(
+            tokens=torch.cat([cr.tokens for cr in cube_results], dim=1),
+            k_values=sum(cr.k_values for cr in cube_results),
+            mask=torch.cat([cr.mask for cr in cube_results], dim=1),
+            all_centers=torch.cat([cr.all_centers for cr in cube_results], dim=1),
+            type_weights=cube_results[-1].type_weights,
+            per_type_features=cube_results[-1].per_type_features,
+        )
 
     def forward(self, input_ids: torch.Tensor):
         B, S = input_ids.shape
@@ -176,16 +247,44 @@ class BenchmarkLM(nn.Module):
                 x = block(x, attn_mask=causal_mask)
 
         if self.has_cube:
-            pooled = self.seq_pool(x)
-            cube_result = self.cube(pooled)
-            cube_tokens = cube_result.tokens
-            x = torch.cat([cube_tokens, x], dim=1)
-            # Prefix-causal mask: cube tokens fully visible, rest causal
-            K_max = cube_tokens.shape[1]
-            late_mask = self._prefix_causal_mask(K_max, K_max + S, x.device)
+            n_seg = self.cube.config.n_causal_segments
+            seg_size = S // n_seg
+            n_cube_groups = n_seg - 1  # segment 0 gets no cube tokens
+
+            # Run CubeLM for each segment (except the first)
+            cube_results = []
+            cube_token_list = []
+            for g in range(n_cube_groups):
+                # Pool from segments 0..g (positions 0 to (g+1)*seg_size)
+                boundary = (g + 1) * seg_size
+                prev_x = x[:, :boundary, :]
+                pooled_g = self.seq_pool(prev_x)
+                cr = self.cube(pooled_g)
+                cube_results.append(cr)
+                cube_token_list.append(cr.tokens)  # (B, K_max, d_model)
+
+            # Concatenate all cube tokens and prepend to sequence
+            all_cube = torch.cat(cube_token_list, dim=1)  # (B, total_cube, d_model)
+            total_cube = all_cube.shape[1]
+            K = cube_token_list[0].shape[1]  # K_max per group
+
+            x = torch.cat([all_cube, x], dim=1)  # (B, total_cube + S, d_model)
+
+            # Build causal segment mask
+            late_mask = self._causal_segment_mask(
+                n_seg=n_seg,
+                seg_size=seg_size,
+                K=K,
+                S=S,
+                device=x.device,
+            )
+
+            # Merge cube results for the trainer
+            cube_result = self._merge_cube_results(cube_results)
         else:
             cube_result = None
-            late_mask = causal_mask  # same mask for late layers
+            total_cube = 0
+            late_mask = causal_mask
 
         for block in self.late:
             if self.activation_checkpointing and self.training:
@@ -194,7 +293,7 @@ class BenchmarkLM(nn.Module):
                 x = block(x, attn_mask=late_mask)
 
         if self.has_cube:
-            x = x[:, K_max:, :]
+            x = x[:, total_cube:, :]  # strip cube tokens
 
         logits = self.head(self.ln_f(x))
         return logits, cube_result
@@ -203,7 +302,13 @@ class BenchmarkLM(nn.Module):
         return sum(p.numel() for p in self.parameters())
 
     def encode(self, input_ids: torch.Tensor) -> torch.Tensor:
-        """Run early layers and return pooled representation."""
+        """Run early layers and return pooled representation.
+
+        Pools from the FULL sequence. This is used for topological loss
+        (a regularization objective), not for predictions, so full-sequence
+        pooling is correct here -- we want the topology to reflect the
+        overall content, not a causal subset.
+        """
         B, S = input_ids.shape
         pos = torch.arange(S, device=input_ids.device).unsqueeze(0)
         x = self.embed(input_ids) + self.pos_embed(pos)
