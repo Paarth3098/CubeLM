@@ -50,7 +50,7 @@ def main():
     parser.add_argument('--activation-checkpointing', action='store_true',
                         help='Enable activation checkpointing to save memory')
     parser.add_argument('--skip', type=str, nargs='+', default=[],
-                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full'],
+                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full', 'lean'],
                         help='Skip specific variants during training')
     args = parser.parse_args()
 

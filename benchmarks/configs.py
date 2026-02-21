@@ -182,10 +182,12 @@ _CUBE_MAX8GB = replace(
     d_model=1024,
     n_levels=8,
     log2_hashmap_size=18,       # 2^18 = 262K entries per level
-    d_feature=8,
+    d_feature=8,                # 2× capacity per entry (was 4)
     modulation_rank=16,
     n_retrieval_steps=3,
     K_per_step=2,
+    n_causal_segments=2,        # 50/50 split: 1 CubeLM call (was 4 → 3 calls)
+    use_memory_types=False,     # types dead at this scale (ent=1.099 for 10K steps)
 )
 
 MODEL_HPARAMS_MAX8GB = dict(
@@ -198,15 +200,15 @@ MODEL_HPARAMS_MAX8GB = dict(
 )
 
 TRAIN_HPARAMS_MAX8GB = dict(
-    seq_len=256,
-    batch_size=8,               # bigger micro-batch (fits in 3GB headroom)
-    gradient_accumulation=4,    # effective batch = 32 (same quality, 2x faster)
-    lr=1.5e-4,                  # lower LR for larger model
+    seq_len=512,                # 2× longer context (was 256) — memory needs this
+    batch_size=4,               # halved to fit seq_len=512 in VRAM
+    gradient_accumulation=8,    # effective batch still = 32
+    lr=1.5e-4,
     weight_decay=0.1,
-    total_steps=50_000,         # ~410M tokens (1.14 tok/param for 350M)
-    warmup_steps=2_000,         # 4% warmup ratio
-    eval_every=1_000,           # 50 eval points across training
-    save_every=10_000,          # 5 checkpoints
+    total_steps=50_000,         # ~819M tokens (2.96 tok/param)
+    warmup_steps=2_000,
+    eval_every=1_000,
+    save_every=10_000,
     clip_grad_norm=1.0,
     seed=42,
 )
@@ -314,6 +316,16 @@ def get_ablation_configs(scale: str = 'small'):
             K_per_step=2,
             use_topological_loss=True,
             use_memory_types=True,
+        ),
+
+        # F: Lean (iterative + topo, NO types) — best config for max8gb
+        'lean': replace(
+            cube_base,
+            use_iterative_retrieval=True,
+            n_retrieval_steps=3,
+            K_per_step=2,
+            use_topological_loss=True,
+            use_memory_types=False,
         ),
     }
 
