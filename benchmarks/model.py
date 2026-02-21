@@ -8,6 +8,7 @@ to show whether the architecture features work.
 
 import torch
 import torch.nn as nn
+from torch.utils.checkpoint import checkpoint as ckpt_fn
 
 from cubelm import CubeLMv2Config, CubeLMv2Module, CubeResult
 
@@ -56,8 +57,10 @@ class BenchmarkLM(nn.Module):
         n_late: int,
         cube_config: CubeLMv2Config = None,
         dropout: float = 0.0,
+        activation_checkpointing: bool = False,
     ):
         super().__init__()
+        self.activation_checkpointing = activation_checkpointing
         self.d_model = d_model
         self.vocab_size = vocab_size
         self.has_cube = cube_config is not None
@@ -91,7 +94,10 @@ class BenchmarkLM(nn.Module):
         x = self.drop(self.embed(input_ids) + self.pos_embed(pos))
 
         for block in self.early:
-            x = block(x)
+            if self.activation_checkpointing and self.training:
+                x = ckpt_fn(block, x, use_reentrant=False)
+            else:
+                x = block(x)
 
         if self.has_cube:
             pooled = x.mean(dim=1)  # (B, d_model)
@@ -102,7 +108,10 @@ class BenchmarkLM(nn.Module):
             cube_result = None
 
         for block in self.late:
-            x = block(x)
+            if self.activation_checkpointing and self.training:
+                x = ckpt_fn(block, x, use_reentrant=False)
+            else:
+                x = block(x)
 
         if self.has_cube:
             K_max = cube_tokens.shape[1]
@@ -122,6 +131,16 @@ class BenchmarkLM(nn.Module):
         for block in self.early:
             x = block(x)
         return x.mean(dim=1)
+
+    def vram_estimate(self) -> dict:
+        """Quick VRAM estimate for params + Adam optimizer state."""
+        param_bytes = sum(p.numel() * p.element_size() for p in self.parameters())
+        return {
+            "param_bytes": param_bytes,
+            "param_mb": param_bytes / 1e6,
+            "adam_bytes": param_bytes * 2,
+            "total_params": self.param_count(),
+        }
 
     @property
     def is_vanilla(self) -> bool:

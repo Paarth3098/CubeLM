@@ -19,7 +19,7 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from benchmarks.configs import get_ablation_configs, get_model_hparams, MODEL_HPARAMS
+from benchmarks.configs import get_ablation_configs, get_model_hparams, get_scale_configs
 from benchmarks.model import BenchmarkLM
 
 
@@ -140,8 +140,10 @@ def main():
     parser = argparse.ArgumentParser(description='CubeLM v2 Efficiency Benchmarks')
     parser.add_argument('--variant', type=str, default=None,
                         choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full'])
-    parser.add_argument('--batch-size', type=int, default=8)
-    parser.add_argument('--seq-len', type=int, default=256)
+    parser.add_argument('--scale', type=str, default='small',
+                        choices=['small', 'medium', 'large'])
+    parser.add_argument('--batch-size', type=int, default=None)
+    parser.add_argument('--seq-len', type=int, default=None)
     parser.add_argument('--device', type=str, default=None)
     args = parser.parse_args()
 
@@ -152,15 +154,20 @@ def main():
     else:
         device = torch.device('cpu')
 
-    all_configs = get_ablation_configs()
+    # Scale-aware defaults for batch_size and seq_len
+    _, _, _, train_hp = get_scale_configs(args.scale)
+    batch_size = args.batch_size if args.batch_size is not None else train_hp['batch_size']
+    seq_len = args.seq_len if args.seq_len is not None else train_hp['seq_len']
+
+    all_configs = get_ablation_configs(scale=args.scale)
     if args.variant:
         variants = {args.variant: all_configs[args.variant]}
     else:
         variants = all_configs
 
     print(f"\n{'='*80}")
-    print(f"  Efficiency Benchmarks | device={device} | "
-          f"batch={args.batch_size} | seq_len={args.seq_len}")
+    print(f"  Efficiency Benchmarks | scale={args.scale} | device={device} | "
+          f"batch={batch_size} | seq_len={seq_len}")
     print(f"{'='*80}\n")
 
     # Header
@@ -170,19 +177,19 @@ def main():
     print(f"  {'-'*78}")
 
     for name, cube_config in variants.items():
-        model_hparams = get_model_hparams(name)
+        model_hparams = get_model_hparams(name, scale=args.scale)
         model = BenchmarkLM(cube_config=cube_config, **model_hparams).to(device)
         params = model.param_count()
 
         fwd = benchmark_throughput(
-            model, device, args.batch_size, args.seq_len,
+            model, device, batch_size, seq_len,
             n_warmup=5, n_measure=30,
         )
         trn = benchmark_training_throughput(
-            model, device, args.batch_size, args.seq_len,
+            model, device, batch_size, seq_len,
             n_warmup=3, n_measure=20,
         )
-        vram = benchmark_vram(model, device, args.batch_size, args.seq_len)
+        vram = benchmark_vram(model, device, batch_size, seq_len)
 
         print(
             f"  {name:<12} {params/1e6:>7.1f}M "

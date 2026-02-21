@@ -29,6 +29,9 @@ import torch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+SCALE_CHOICES = ['small', 'medium', 'large']
+
+
 def main():
     parser = argparse.ArgumentParser(description='CubeLM v2 Full Benchmark Suite')
     parser.add_argument('--quick', action='store_true',
@@ -39,7 +42,16 @@ def main():
                         choices=['wikitext-2', 'wikitext-103', 'random'])
     parser.add_argument('--save-dir', type=str, default='checkpoints/ablation')
     parser.add_argument('--device', type=str, default=None)
+    parser.add_argument('--scale', type=str, default='small',
+                        choices=[*SCALE_CHOICES, 'all'],
+                        help='Model scale to benchmark (default: small)')
+    parser.add_argument('--amp', action='store_true',
+                        help='Enable mixed precision (AMP) training')
+    parser.add_argument('--activation-checkpointing', action='store_true',
+                        help='Enable activation checkpointing to save memory')
     args = parser.parse_args()
+
+    scales = SCALE_CHOICES if args.scale == 'all' else [args.scale]
 
     if args.device:
         device = torch.device(args.device)
@@ -54,10 +66,14 @@ def main():
 
     start = time.time()
 
+    scale_label = ', '.join(scales)
     print(f"\n{'\u2550'*70}")
     print(f"  CubeLM v2 BENCHMARK SUITE")
     print(f"  Mode: {'quick' if args.quick else 'full'} | "
           f"Device: {device} | Dataset: {args.dataset}")
+    print(f"  Scale: {scale_label} | "
+          f"AMP: {'on' if args.amp else 'off'} | "
+          f"Act-ckpt: {'on' if args.activation_checkpointing else 'off'}")
     print(f"{'\u2550'*70}")
 
     # ─────────────────────────────────────────────────────────────────
@@ -65,42 +81,48 @@ def main():
     # ─────────────────────────────────────────────────────────────────
 
     if not args.skip_training:
-        print(f"\n\n{'\u2501'*70}")
-        print("  LAYER 1: Ablation Training")
-        print(f"{'\u2501'*70}\n")
-
         from benchmarks.train_ablation import main as train_main
 
-        train_args = ['--save-dir', args.save_dir]
-        if args.quick:
-            train_args += ['--dataset', 'random', '--steps', '500',
-                           '--eval-every', '100']
-        else:
-            train_args += ['--dataset', args.dataset]
+        for scale in scales:
+            print(f"\n\n{'\u2501'*70}")
+            print(f"  LAYER 1: Ablation Training [{scale}]")
+            print(f"{'\u2501'*70}\n")
 
-        if args.device:
-            train_args += ['--device', args.device]
+            train_args = ['--save-dir', args.save_dir, '--scale', scale]
+            if args.quick:
+                train_args += ['--dataset', 'random', '--steps', '500',
+                               '--eval-every', '100']
+            else:
+                train_args += ['--dataset', args.dataset]
 
-        # Monkey-patch sys.argv for argparse
-        old_argv = sys.argv
-        sys.argv = ['train_ablation.py'] + train_args
-        try:
-            train_main()
-        finally:
-            sys.argv = old_argv
+            if args.device:
+                train_args += ['--device', args.device]
+            if args.amp:
+                train_args.append('--amp')
+            if args.activation_checkpointing:
+                train_args.append('--activation-checkpointing')
+
+            old_argv = sys.argv
+            sys.argv = ['train_ablation.py'] + train_args
+            try:
+                train_main()
+            finally:
+                sys.argv = old_argv
 
     # ─────────────────────────────────────────────────────────────────
     # Layer 2: Architecture Diagnostics
     # ─────────────────────────────────────────────────────────────────
 
+    # Diagnostics run once on 'small' for speed (even when --scale all)
+    diag_scale = 'small' if args.scale == 'all' else args.scale
+
     print(f"\n\n{'\u2501'*70}")
-    print("  LAYER 2: Architecture Diagnostics")
+    print(f"  LAYER 2: Architecture Diagnostics [{diag_scale}]")
     print(f"{'\u2501'*70}\n")
 
     from benchmarks.run_diagnostics import main as diag_main
 
-    # Run diagnostics for the full variant
-    ckpt_path = os.path.join(args.save_dir, 'full', 'step_2000.pt')
+    ckpt_path = os.path.join(args.save_dir, diag_scale, 'full', 'step_2000.pt')
     diag_args = ['--variant', 'full']
     if os.path.exists(ckpt_path):
         diag_args += ['--checkpoint', ckpt_path]
@@ -121,8 +143,11 @@ def main():
     # Layer 5: Efficiency Benchmarks
     # ─────────────────────────────────────────────────────────────────
 
+    # Efficiency runs once on 'small' for speed (even when --scale all)
+    eff_scale = 'small' if args.scale == 'all' else args.scale
+
     print(f"\n\n{'\u2501'*70}")
-    print("  LAYER 5: Efficiency Benchmarks")
+    print(f"  LAYER 5: Efficiency Benchmarks [{eff_scale}]")
     print(f"{'\u2501'*70}\n")
 
     from benchmarks.eval_efficiency import main as eff_main
@@ -149,8 +174,10 @@ def main():
 
         from benchmarks.compare_results import main as cmp_main
 
+        cmp_args = ['compare_results.py', '--dir', args.save_dir,
+                    '--scales', *scales]
         old_argv = sys.argv
-        sys.argv = ['compare_results.py', '--dir', args.save_dir]
+        sys.argv = cmp_args
         try:
             cmp_main()
         finally:

@@ -1,15 +1,23 @@
 """
 Ablation configs for CubeLM v2 benchmarks.
 
-All configs are sized for an 8GB RTX 3060 Ti.
+All configs are sized for an 8GB RTX 3060 Ti (small/medium) or 24GB RTX 3090 (large).
 Each ablation variant toggles one feature at a time.
+
+Scales:
+  - small  (~22M params)  — original config
+  - medium (~80M params)  — d_model=512, 6 levels
+  - large  (~150M params) — d_model=768, 8 levels
 """
 
 from dataclasses import replace
 
 from cubelm import CubeLMv2Config
 
-# ── Shared CubeLM base (features OFF by default) ──
+# ─────────────────────────────────────────────────────────
+# SMALL scale (~22M params) — original configs
+# ─────────────────────────────────────────────────────────
+
 _CUBE_BASE = CubeLMv2Config(
     d_model=256,
     n_levels=4,
@@ -39,7 +47,6 @@ _CUBE_BASE = CubeLMv2Config(
     type_specialization_weight=0.005,
 )
 
-# ── Model hyperparams (not in CubeLMv2Config) ──
 MODEL_HPARAMS = dict(
     vocab_size=32000,
     d_model=256,
@@ -49,7 +56,6 @@ MODEL_HPARAMS = dict(
     dropout=0.1,
 )
 
-# ── Training hyperparams ──
 TRAIN_HPARAMS = dict(
     seq_len=256,
     batch_size=8,
@@ -64,9 +70,7 @@ TRAIN_HPARAMS = dict(
     seed=42,
 )
 
-
-# ── Vanilla transformer model hparams ──
-# Uses more layers (3+3=6) instead of cube (2+2=4 + cube) to match param count.
+# Vanilla: extra layers (3+3=6) instead of cube (2+2=4 + cube) to match params.
 VANILLA_HPARAMS = dict(
     vocab_size=32000,
     d_model=256,
@@ -76,21 +80,159 @@ VANILLA_HPARAMS = dict(
     dropout=0.1,
 )
 
+# ─────────────────────────────────────────────────────────
+# MEDIUM scale (~80M params)
+# ─────────────────────────────────────────────────────────
+
+_CUBE_MEDIUM = replace(
+    _CUBE_BASE,
+    d_model=512,
+    n_levels=6,
+    log2_hashmap_size=15,
+    modulation_rank=12,
+)
+
+MODEL_HPARAMS_MEDIUM = dict(
+    vocab_size=32000,
+    d_model=512,
+    n_heads=8,
+    n_early=3,
+    n_late=3,
+    dropout=0.1,
+)
+
+TRAIN_HPARAMS_MEDIUM = dict(
+    seq_len=256,
+    batch_size=8,
+    gradient_accumulation=4,
+    lr=3e-4,
+    weight_decay=0.1,
+    total_steps=10_000,
+    warmup_steps=500,
+    eval_every=500,
+    save_every=2000,
+    clip_grad_norm=1.0,
+    seed=42,
+)
+
+# Vanilla medium: extra layers (4+4=8) to match CubeLM param count.
+VANILLA_HPARAMS_MEDIUM = dict(
+    vocab_size=32000,
+    d_model=512,
+    n_heads=8,
+    n_early=4,
+    n_late=4,
+    dropout=0.1,
+)
+
+# ─────────────────────────────────────────────────────────
+# LARGE scale (~150M params)
+# ─────────────────────────────────────────────────────────
+
+_CUBE_LARGE = replace(
+    _CUBE_BASE,
+    d_model=768,
+    n_levels=8,
+    log2_hashmap_size=16,
+    d_feature=4,
+    modulation_rank=16,
+)
+
+MODEL_HPARAMS_LARGE = dict(
+    vocab_size=32000,
+    d_model=768,
+    n_heads=12,
+    n_early=3,
+    n_late=3,
+    dropout=0.1,
+)
+
+TRAIN_HPARAMS_LARGE = dict(
+    seq_len=256,
+    batch_size=4,
+    gradient_accumulation=8,
+    lr=3e-4,
+    weight_decay=0.1,
+    total_steps=10_000,
+    warmup_steps=500,
+    eval_every=500,
+    save_every=2000,
+    clip_grad_norm=1.0,
+    seed=42,
+)
+
+# Vanilla large: extra layers (4+4=8) to match CubeLM param count.
+VANILLA_HPARAMS_LARGE = dict(
+    vocab_size=32000,
+    d_model=768,
+    n_heads=12,
+    n_early=4,
+    n_late=4,
+    dropout=0.1,
+)
+
+# ─────────────────────────────────────────────────────────
+# Scale registry
+# ─────────────────────────────────────────────────────────
+
+SCALES = {
+    'small': {
+        'cube_base': _CUBE_BASE,
+        'model_hparams': MODEL_HPARAMS,
+        'vanilla_hparams': VANILLA_HPARAMS,
+        'train_hparams': TRAIN_HPARAMS,
+    },
+    'medium': {
+        'cube_base': _CUBE_MEDIUM,
+        'model_hparams': MODEL_HPARAMS_MEDIUM,
+        'vanilla_hparams': VANILLA_HPARAMS_MEDIUM,
+        'train_hparams': TRAIN_HPARAMS_MEDIUM,
+    },
+    'large': {
+        'cube_base': _CUBE_LARGE,
+        'model_hparams': MODEL_HPARAMS_LARGE,
+        'vanilla_hparams': VANILLA_HPARAMS_LARGE,
+        'train_hparams': TRAIN_HPARAMS_LARGE,
+    },
+}
+
+_VALID_SCALES = frozenset(SCALES)
+
+
+def _validate_scale(scale: str) -> None:
+    if scale not in _VALID_SCALES:
+        raise ValueError(
+            f"Unknown scale {scale!r}. Choose from: {sorted(_VALID_SCALES)}"
+        )
+
+
+def get_scale_configs(scale: str = 'small'):
+    """Return (cube_base, model_hparams, vanilla_hparams, train_hparams) for a scale."""
+    _validate_scale(scale)
+    s = SCALES[scale]
+    return s['cube_base'], s['model_hparams'], s['vanilla_hparams'], s['train_hparams']
+
 
 # ── 6 Ablation Variants ──
 
-def get_ablation_configs():
-    """Return dict of variant_name -> CubeLMv2Config (None for vanilla)."""
+def get_ablation_configs(scale: str = 'small'):
+    """Return dict of variant_name -> CubeLMv2Config (None for vanilla).
+
+    Uses the appropriate cube base config for the given scale.
+    """
+    _validate_scale(scale)
+    cube_base = SCALES[scale]['cube_base']
+
     return {
         # Vanilla: pure transformer, NO cube, extra layers to match params
         'vanilla': None,
 
         # A: CubeLM v1 behavior — single-shot, no topo, no types
-        'baseline': _CUBE_BASE,
+        'baseline': cube_base,
 
         # B: +Iterative retrieval only
         'iterative': replace(
-            _CUBE_BASE,
+            cube_base,
             use_iterative_retrieval=True,
             n_retrieval_steps=3,
             K_per_step=2,
@@ -98,19 +240,19 @@ def get_ablation_configs():
 
         # C: +Topological loss only
         'topo': replace(
-            _CUBE_BASE,
+            cube_base,
             use_topological_loss=True,
         ),
 
         # D: +Memory types only
         'types': replace(
-            _CUBE_BASE,
+            cube_base,
             use_memory_types=True,
         ),
 
         # E: Full v2 (all features)
         'full': replace(
-            _CUBE_BASE,
+            cube_base,
             use_iterative_retrieval=True,
             n_retrieval_steps=3,
             K_per_step=2,
@@ -120,12 +262,14 @@ def get_ablation_configs():
     }
 
 
-def get_model_hparams(variant: str) -> dict:
-    """Return model hparams for a variant.
+def get_model_hparams(variant: str, scale: str = 'small') -> dict:
+    """Return model hparams for a variant at a given scale.
 
     Vanilla gets extra layers to match the param count of CubeLM variants.
-    All CubeLM variants share the same transformer config.
+    All CubeLM variants share the same transformer config for their scale.
     """
+    _validate_scale(scale)
+    s = SCALES[scale]
     if variant == 'vanilla':
-        return VANILLA_HPARAMS
-    return MODEL_HPARAMS
+        return s['vanilla_hparams']
+    return s['model_hparams']

@@ -1,122 +1,187 @@
 """
-VRAM Budget Estimator for CubeLM v2
-====================================
-Estimates memory usage for different configs on your 3060 Ti (8GB).
+VRAM Budget Estimator for Multi-Scale Benchmarks
+=================================================
+Estimates memory usage for all benchmark scales × variants on 8GB GPU.
 
 Usage:
     python tests/estimate_vram.py
 """
 
+import sys
+from pathlib import Path
+
+# Allow running as standalone script from repo root or tests/
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
 import torch
-from cubelm import CubeLMv2Config, CubeLMv2Module
+
+from benchmarks.configs import get_scale_configs, get_ablation_configs, get_model_hparams
+from benchmarks.model import BenchmarkLM
 
 
-def estimate_vram(name: str, config: CubeLMv2Config, batch: int, seq_len: int):
-    """Estimate VRAM for a config WITHOUT actually allocating GPU memory."""
-    module = CubeLMv2Module(config)
+GPU_MB = 8192  # RTX 3060 Ti budget
+SCALES = ('small', 'medium', 'large')
+VARIANTS = ('vanilla', 'full')  # bookend variants: simplest vs everything
 
-    # Parameter memory
-    param_bytes = sum(p.numel() * p.element_size() for p in module.parameters())
 
-    # Optimizer states (Adam: 2 buffers per param)
-    adam_bytes = param_bytes * 2
+def _status(headroom_mb: float) -> str:
+    """Return a status indicator based on headroom."""
+    if headroom_mb > 1000:
+        return '✅ comfortable'
+    if headroom_mb > 500:
+        return '✅ fits'
+    if headroom_mb > 0:
+        return '⚠️  tight'
+    return '❌ OOM'
 
-    # Rough activation estimate:
-    # - Hash lookups: B * K_total * 27 * n_levels * d_feature * 4 bytes
-    # - Conditioned features: same
-    # - Pooled tokens: B * K_total * d_model * 4
-    # - GRU states: B * d_model * n_steps * 4
-    K_total = config.K_max
-    n_points = config.subcube_size ** 3
-    feat_dim = config.n_levels * config.d_feature
 
+def _build_model(scale: str, variant: str) -> BenchmarkLM:
+    """Construct a BenchmarkLM for (scale, variant) without allocating on GPU."""
+    ablation_configs = get_ablation_configs(scale)
+    cube_cfg = ablation_configs[variant]
+    hparams = get_model_hparams(variant, scale)
+    return BenchmarkLM(cube_config=cube_cfg, **hparams)
+
+
+def estimate_one(
+    scale: str,
+    variant: str,
+    *,
+    amp: bool = False,
+) -> dict:
+    """Estimate VRAM for a single (scale, variant) config.
+
+    Returns a dict with all the memory breakdown numbers.
+    """
+    _, _, _, train_hp = get_scale_configs(scale)
+    batch = train_hp['batch_size']
+    seq_len = train_hp['seq_len']
+
+    model = _build_model(scale, variant)
+    n_params = model.param_count()
+    n_layers = len(model.early) + len(model.late)
+    d_model = model.d_model
+
+    # ── Parameter memory ──
+    bytes_per_param = 2 if amp else 4  # fp16 vs fp32
+    param_bytes = n_params * bytes_per_param
+
+    # ── Adam optimizer state (always fp32: m + v = 2 copies) ──
+    adam_bytes = n_params * 4 * 2  # always fp32 regardless of AMP
+
+    # ── Activation memory (rough upper bound) ──
+    # Each layer stores: input tensor (B × S × d_model) for backward.
+    # Factor of 2 accounts for attention intermediates + FFN.
+    act_elem_bytes = 2 if amp else 4
     act_bytes = (
-        batch * K_total * n_points * feat_dim * 4  # hash features
-        + batch * K_total * n_points * feat_dim * 4  # conditioned
-        + batch * K_total * config.d_model * 4  # pooled tokens
-        + batch * config.d_model * config.n_retrieval_steps * 4  # GRU states
-    ) * 2  # rough 2x for backward pass activations
+        batch * seq_len * d_model * n_layers * act_elem_bytes * 2
+    )
 
     total = param_bytes + adam_bytes + act_bytes
+    headroom = GPU_MB - total / 1e6
 
-    print(f"\n{'='*50}")
-    print(f"  {name}")
-    print(f"{'='*50}")
-    print(f"  d_model={config.d_model}, levels={config.n_levels}, "
-          f"hashmap=2^{config.log2_hashmap_size}")
-    print(f"  K_total={K_total} (steps={config.n_retrieval_steps} x K/step={config.K_per_step})")
-    print(f"  memory_types={config.use_memory_types} ({config.memory_type_mode})")
-    print(f"  batch={batch}, seq_len={seq_len}")
-    print(f"  {'─'*46}")
-
-    total_params = sum(p.numel() for p in module.parameters())
-    print(f"  Parameters:    {total_params:>12,}  ({param_bytes/1e6:.1f} MB)")
-    print(f"  Adam states:   {' ':>12}  ({adam_bytes/1e6:.1f} MB)")
-    print(f"  Activations:   {' ':>12}  ({act_bytes/1e6:.1f} MB)")
-    print(f"  {'─'*46}")
-    print(f"  ESTIMATED:     {' ':>12}  ({total/1e6:.0f} MB / 8192 MB)")
-    headroom = 8192 - total / 1e6
-    status = '✅ FITS' if headroom > 500 else ('⚠️  TIGHT' if headroom > 0 else '❌ OOM')
-    print(f"  Headroom:      {' ':>12}  ({headroom:.0f} MB) {status}")
-
-    return total
+    return {
+        'scale': scale,
+        'variant': variant,
+        'amp': amp,
+        'n_params': n_params,
+        'n_layers': n_layers,
+        'd_model': d_model,
+        'batch': batch,
+        'seq_len': seq_len,
+        'param_mb': param_bytes / 1e6,
+        'adam_mb': adam_bytes / 1e6,
+        'act_mb': act_bytes / 1e6,
+        'total_mb': total / 1e6,
+        'headroom_mb': headroom,
+        'status': _status(headroom),
+    }
 
 
-def main():
-    print("\n" + "="*50)
-    print("  VRAM Budget for RTX 3060 Ti (8GB)")
-    print("  CubeLM v2 module ONLY (no transformer)")
-    print("="*50)
+def _header(title: str) -> None:
+    print(f"\n{'═' * 78}")
+    print(f"  {title}")
+    print(f"{'═' * 78}")
 
-    # Test configs
-    estimate_vram(
-        "Unit test config (tiny)",
-        CubeLMv2Config(
-            d_model=128, n_levels=4, log2_hashmap_size=12,
-            use_memory_types=True, memory_type_mode='lightweight',
-        ),
-        batch=4, seq_len=128,
+
+def _row(r: dict) -> str:
+    """Format a single result dict as a table row."""
+    tag = 'AMP' if r['amp'] else 'FP32'
+    return (
+        f"  {r['scale']:>6s}  {r['variant']:>8s}  {tag:>4s}  "
+        f"{r['n_params']:>10,}  "
+        f"{r['param_mb']:>7.1f}  {r['adam_mb']:>7.1f}  {r['act_mb']:>7.1f}  "
+        f"{r['total_mb']:>8.1f}  {r['headroom_mb']:>+8.0f}  {r['status']}"
     )
 
-    estimate_vram(
-        "Mini training config (small)",
-        CubeLMv2Config(
-            d_model=256, n_levels=4, log2_hashmap_size=14,
-            use_memory_types=True, memory_type_mode='lightweight',
-        ),
-        batch=4, seq_len=128,
+
+def _table_header() -> str:
+    return (
+        f"  {'Scale':>6s}  {'Variant':>8s}  {'Prec':>4s}  "
+        f"{'Params':>10s}  "
+        f"{'Par MB':>7s}  {'Adam MB':>7s}  {'Act MB':>7s}  "
+        f"{'Total MB':>8s}  {'Hdroom':>8s}  Status"
     )
 
-    estimate_vram(
-        "Full training config (medium)",
-        CubeLMv2Config(
-            d_model=512, n_levels=8, log2_hashmap_size=16,
-            use_memory_types=True, memory_type_mode='lightweight',
-        ),
-        batch=4, seq_len=256,
-    )
 
-    estimate_vram(
-        "Production config (large) — d_model=1024",
-        CubeLMv2Config(
-            d_model=1024, n_levels=8, log2_hashmap_size=18,
-            use_memory_types=True, memory_type_mode='lightweight',
-        ),
-        batch=2, seq_len=512,
-    )
+def print_recommendations(results: list[dict]) -> None:
+    """Print a human-friendly recommendation summary."""
+    _header('Recommendations for 8 GB GPU')
 
-    estimate_vram(
-        "Production FULL types (separate grids) — d_model=1024",
-        CubeLMv2Config(
-            d_model=1024, n_levels=8, log2_hashmap_size=18,
-            use_memory_types=True, memory_type_mode='full',
-        ),
-        batch=2, seq_len=512,
-    )
+    comfortable = [r for r in results if r['headroom_mb'] > 1000]
+    fits = [r for r in results if 0 < r['headroom_mb'] <= 1000]
+    oom = [r for r in results if r['headroom_mb'] <= 0]
 
-    print("\n⚡ Note: These are CubeLM-only estimates.")
-    print("   A full TinySphereLM (4 transformer layers) adds ~20-50 MB.")
-    print("   The real SphereLM (24 layers) needs more VRAM for attention/FF.\n")
+    if comfortable:
+        print("\n  ✅ Fits comfortably (>1 GB headroom):")
+        for r in comfortable:
+            tag = ' (AMP)' if r['amp'] else ''
+            print(f"     • {r['scale']}/{r['variant']}{tag}")
+
+    if fits:
+        print("\n  ⚠️  Fits but tight — consider AMP or smaller batch:")
+        for r in fits:
+            tag = ' (AMP)' if r['amp'] else ''
+            print(f"     • {r['scale']}/{r['variant']}{tag}")
+
+    if oom:
+        print("\n  ❌ OOM — needs activation checkpointing or bigger GPU:")
+        for r in oom:
+            tag = ' (AMP)' if r['amp'] else ''
+            print(f"     • {r['scale']}/{r['variant']}{tag}")
+
+    print()
+
+
+def main() -> None:
+    _header(f'VRAM Budget Estimator — {GPU_MB} MB target')
+    print(f"  Scales:   {', '.join(SCALES)}")
+    print(f"  Variants: {', '.join(VARIANTS)}")
+
+    results: list[dict] = []
+
+    # ── FP32 estimates ──
+    _header('FP32 Training')
+    print(_table_header())
+    print(f"  {'─' * 74}")
+    for scale in SCALES:
+        for variant in VARIANTS:
+            r = estimate_one(scale, variant, amp=False)
+            results.append(r)
+            print(_row(r))
+
+    # ── AMP (mixed precision) estimates ──
+    _header('AMP (Mixed Precision) Training')
+    print(_table_header())
+    print(f"  {'─' * 74}")
+    for scale in SCALES:
+        for variant in VARIANTS:
+            r = estimate_one(scale, variant, amp=True)
+            results.append(r)
+            print(_row(r))
+
+    # ── Recommendations ──
+    print_recommendations(results)
 
 
 if __name__ == '__main__':

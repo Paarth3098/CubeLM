@@ -18,6 +18,10 @@ Usage:
     # Quick smoke test (500 steps):
     python benchmarks/train_ablation.py --steps 500 --eval-every 100
 
+    # Multi-scale training:
+    python benchmarks/train_ablation.py --scale medium --amp
+    python benchmarks/train_ablation.py --scale large --amp --activation-checkpointing
+
 Estimated time on 3060 Ti:
     ~2-3 hours per variant, ~12-15 hours for all 5.
 """
@@ -30,7 +34,11 @@ import torch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from benchmarks.configs import get_ablation_configs, get_model_hparams, TRAIN_HPARAMS
+from benchmarks.configs import (
+    get_ablation_configs,
+    get_model_hparams,
+    get_scale_configs,
+)
 from benchmarks.model import BenchmarkLM
 from benchmarks.data import load_wikitext, load_random
 from benchmarks.trainer import train
@@ -44,6 +52,13 @@ def main():
     parser.add_argument('--dataset', type=str, default='wikitext-2',
                         choices=['wikitext-2', 'wikitext-103', 'random'],
                         help='Training dataset')
+    parser.add_argument('--scale', type=str, default='small',
+                        choices=['small', 'medium', 'large'],
+                        help='Model/training scale (default: small)')
+    parser.add_argument('--amp', action='store_true',
+                        help='Enable mixed precision training (bfloat16)')
+    parser.add_argument('--activation-checkpointing', action='store_true',
+                        help='Enable activation checkpointing to save memory')
     parser.add_argument('--steps', type=int, default=None,
                         help='Override total training steps')
     parser.add_argument('--eval-every', type=int, default=None,
@@ -64,18 +79,24 @@ def main():
         device = torch.device('cpu')
         print("\u26a0\ufe0f  No GPU found, running on CPU (will be slow)")
 
-    # Training params
-    tp = dict(TRAIN_HPARAMS)
+    # Scale-aware configs
+    cube_base, model_hp, vanilla_hp, train_hp = get_scale_configs(args.scale)
+    vocab_size = model_hp['vocab_size']
+
+    # Training params from scale, with CLI overrides
+    tp = dict(train_hp)
     if args.steps:
         tp['total_steps'] = args.steps
     if args.eval_every:
         tp['eval_every'] = args.eval_every
 
+    # Save dir includes scale for separation
+    save_dir = os.path.join(args.save_dir, args.scale)
+
     torch.manual_seed(args.seed)
 
     # Data
     print(f"\nLoading dataset: {args.dataset}")
-    vocab_size = 32000  # same across all variants
 
     if args.dataset == 'random':
         train_loader = load_random(
@@ -116,7 +137,7 @@ def main():
         raise ValueError(f"Unknown dataset: {args.dataset}")
 
     # Variants to train
-    all_configs = get_ablation_configs()
+    all_configs = get_ablation_configs(scale=args.scale)
     if args.variant:
         variants = {args.variant: all_configs[args.variant]}
     else:
@@ -126,20 +147,25 @@ def main():
     results = {}
     for name, cube_config in variants.items():
         print(f"\n{'#'*70}")
-        print(f"  VARIANT: {name}")
+        print(f"  VARIANT: {name}  |  SCALE: {args.scale}")
         if cube_config is None:
             print(f"  VANILLA transformer (no CubeLM)")
         else:
             print(f"  iterative={cube_config.use_iterative_retrieval} | "
                   f"topo={cube_config.use_topological_loss} | "
                   f"types={cube_config.use_memory_types}")
+        if args.amp:
+            print(f"  AMP: bfloat16")
+        if args.activation_checkpointing:
+            print(f"  Activation checkpointing: enabled")
         print(f"{'#'*70}")
 
         torch.manual_seed(args.seed)  # same init for all variants
 
-        model_hparams = get_model_hparams(name)
+        model_hparams = get_model_hparams(name, scale=args.scale)
         model = BenchmarkLM(
             cube_config=cube_config,
+            activation_checkpointing=args.activation_checkpointing,
             **model_hparams,
         )
 
@@ -157,14 +183,18 @@ def main():
             clip_grad_norm=tp['clip_grad_norm'],
             eval_every=tp['eval_every'],
             save_every=tp['save_every'],
-            save_dir=args.save_dir,
+            save_dir=save_dir,
+            use_amp=args.amp,
+            amp_dtype=torch.bfloat16,
+            scale=args.scale,
+            activation_checkpointing=args.activation_checkpointing,
         )
 
         results[name] = metrics
 
     # Summary
     print(f"\n{'='*70}")
-    print("  ABLATION SUMMARY")
+    print(f"  ABLATION SUMMARY  (scale={args.scale})")
     print(f"{'='*70}")
     print(f"  {'Variant':<15} {'Params':>10} {'Final LM':>10} "
           f"{'Eval PPL':>10} {'Time':>10}")

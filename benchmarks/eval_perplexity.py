@@ -25,7 +25,7 @@ from torch.utils.data import DataLoader
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from benchmarks.configs import get_ablation_configs, get_model_hparams, MODEL_HPARAMS
+from benchmarks.configs import get_ablation_configs, get_model_hparams, get_scale_configs, MODEL_HPARAMS
 from benchmarks.model import BenchmarkLM
 from benchmarks.data import load_wikitext, load_random
 
@@ -124,11 +124,13 @@ def main():
                         help='Path to model checkpoint')
     parser.add_argument('--variant', type=str, default='full',
                         choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full'])
+    parser.add_argument('--scale', type=str, default='small',
+                        choices=['small', 'medium', 'large'])
     parser.add_argument('--datasets', type=str, default='wikitext-2',
                         help='Comma-separated: wikitext-2,wikitext-103')
     parser.add_argument('--device', type=str, default=None)
-    parser.add_argument('--batch-size', type=int, default=8)
-    parser.add_argument('--seq-len', type=int, default=256)
+    parser.add_argument('--batch-size', type=int, default=None)
+    parser.add_argument('--seq-len', type=int, default=None)
     parser.add_argument('--context-analysis', action='store_true',
                         help='Also compute perplexity by position')
     args = parser.parse_args()
@@ -140,9 +142,14 @@ def main():
     else:
         device = torch.device('cpu')
 
+    # Scale-aware defaults for seq_len and batch_size
+    _, _, _, train_hp = get_scale_configs(args.scale)
+    seq_len = args.seq_len if args.seq_len is not None else train_hp['seq_len']
+    batch_size = args.batch_size if args.batch_size is not None else train_hp['batch_size']
+
     # Build model
-    cube_config = get_ablation_configs()[args.variant]
-    model_hparams = get_model_hparams(args.variant)
+    cube_config = get_ablation_configs(args.scale)[args.variant]
+    model_hparams = get_model_hparams(args.variant, args.scale)
     model = BenchmarkLM(cube_config=cube_config, **model_hparams)
 
     if args.checkpoint:
@@ -155,8 +162,8 @@ def main():
     model = model.to(device)
 
     print(f"\n{'='*60}")
-    print(f"  Perplexity Evaluation: {args.variant}")
-    print(f"  Device: {device} | Seq len: {args.seq_len}")
+    print(f"  Perplexity Evaluation: {args.variant} (scale={args.scale})")
+    print(f"  Device: {device} | Seq len: {seq_len} | Batch: {batch_size}")
     print(f"{'='*60}\n")
 
     dataset_names = [d.strip() for d in args.datasets.split(',')]
@@ -168,19 +175,19 @@ def main():
             variant = ds_name.split('-')[1]
             loader = load_wikitext(
                 variant=variant, split='test',
-                seq_len=args.seq_len, batch_size=args.batch_size,
+                seq_len=seq_len, batch_size=batch_size,
             )
             if loader is None:
                 loader = load_random(
                     vocab_size=MODEL_HPARAMS['vocab_size'],
-                    seq_len=args.seq_len, batch_size=args.batch_size,
+                    seq_len=seq_len, batch_size=batch_size,
                     n_samples=500,
                 )
                 print("  (using random data as fallback)")
         else:
             loader = load_random(
                 vocab_size=MODEL_HPARAMS['vocab_size'],
-                seq_len=args.seq_len, batch_size=args.batch_size,
+                seq_len=seq_len, batch_size=batch_size,
                 n_samples=500,
             )
 

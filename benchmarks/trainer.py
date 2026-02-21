@@ -33,6 +33,7 @@ from benchmarks.model import BenchmarkLM
 class TrainMetrics:
     """Collected during training for later comparison."""
     variant: str = ''
+    scale: str = 'small'
     steps: List[int] = field(default_factory=list)
     lm_losses: List[float] = field(default_factory=list)
     topo_losses: List[float] = field(default_factory=list)
@@ -108,6 +109,8 @@ def evaluate(
     eval_loader: DataLoader,
     device: torch.device,
     max_batches: int = 50,
+    use_amp: bool = False,
+    amp_dtype=torch.bfloat16,
 ) -> Dict[str, float]:
     """Compute eval loss and perplexity."""
     model.eval()
@@ -118,12 +121,13 @@ def evaluate(
         if i >= max_batches:
             break
         ids = batch['input_ids'].to(device)
-        logits, _ = model(ids)
-        loss = F.cross_entropy(
-            logits[:, :-1].reshape(-1, model.vocab_size),
-            ids[:, 1:].reshape(-1),
-            reduction='sum',
-        )
+        with torch.amp.autocast('cuda', enabled=use_amp, dtype=amp_dtype):
+            logits, _ = model(ids)
+            loss = F.cross_entropy(
+                logits[:, :-1].reshape(-1, model.vocab_size),
+                ids[:, 1:].reshape(-1),
+                reduction='sum',
+            )
         total_loss += loss.item()
         total_tokens += ids[:, 1:].numel()
 
@@ -149,6 +153,10 @@ def train(
     save_every: int = 2000,
     save_dir: str = 'checkpoints',
     log_every: int = 50,
+    use_amp: bool = False,
+    amp_dtype=torch.bfloat16,
+    scale: str = 'small',
+    activation_checkpointing: bool = False,
 ) -> TrainMetrics:
     """Train a BenchmarkLM and collect metrics."""
     model = model.to(device)
@@ -171,11 +179,16 @@ def train(
             model.parameters(), lr=lr, weight_decay=0.1,
         )
 
+    # AMP: GradScaler only needed for fp16 (bf16 doesn't need loss scaling)
+    use_fp16_scaler = use_amp and amp_dtype == torch.float16
+    scaler = torch.amp.GradScaler('cuda', enabled=use_fp16_scaler)
+
     topo_loss_fn = TopologicalLoss()
     spec_loss_fn = TypeSpecializationLoss()
 
     metrics = TrainMetrics(
         variant=variant,
+        scale=scale,
         total_params=model.param_count(),
     )
 
@@ -185,11 +198,14 @@ def train(
     global_step = 0
     micro_step = 0
 
+    amp_status = f"{amp_dtype}" if use_amp else "off"
     print(f"\n{'='*70}")
-    print(f"  Training: {variant} | {model.param_count()/1e6:.1f}M params | "
-          f"device={device}")
+    print(f"  Training: {variant} | scale={scale} | "
+          f"{model.param_count()/1e6:.1f}M params | device={device}")
     print(f"  steps={total_steps} | batch={train_loader.batch_size} | "
-          f"grad_accum={gradient_accumulation}")
+          f"grad_accum={gradient_accumulation} | AMP={amp_status}")
+    if activation_checkpointing:
+        print(f"  activation_checkpointing=enabled")
     print(f"{'='*70}\n")
 
     while global_step < total_steps:
@@ -202,28 +218,32 @@ def train(
 
         ids = batch['input_ids'].to(device)
 
-        # Forward
-        logits, cube_result = model(ids)
-        lm_loss = F.cross_entropy(
-            logits[:, :-1].reshape(-1, model.vocab_size),
-            ids[:, 1:].reshape(-1),
-        )
-
-        # Aux losses (only for CubeLM variants)
-        if cube_config is not None and cube_result is not None:
-            pooled = model.encode(ids)
-            aux = _compute_aux_losses(
-                cube_result, pooled, cube_config,
-                topo_loss_fn, spec_loss_fn, global_step,
+        # Forward (with optional AMP autocast)
+        with torch.amp.autocast('cuda', enabled=use_amp, dtype=amp_dtype):
+            logits, cube_result = model(ids)
+            lm_loss = F.cross_entropy(
+                logits[:, :-1].reshape(-1, model.vocab_size),
+                ids[:, 1:].reshape(-1),
             )
-            aux_total = sum(v for k, v in aux.items() if not k.startswith('_'))
-        else:
-            aux = {}
-            aux_total = 0.0
 
-        total_loss = (lm_loss + aux_total) / gradient_accumulation
+            # Aux losses (only for CubeLM variants)
+            if cube_config is not None and cube_result is not None:
+                pooled = model.encode(ids)
+                aux = _compute_aux_losses(
+                    cube_result, pooled, cube_config,
+                    topo_loss_fn, spec_loss_fn, global_step,
+                )
+                aux_total = sum(
+                    v for k, v in aux.items() if not k.startswith('_')
+                )
+            else:
+                aux = {}
+                aux_total = 0.0
 
-        total_loss.backward()
+            total_loss = (lm_loss + aux_total) / gradient_accumulation
+
+        # Backward (scaler handles fp16; bf16 uses plain backward)
+        scaler.scale(total_loss).backward()
         accumulated_loss += lm_loss.item()
         micro_step += 1
 
@@ -236,8 +256,10 @@ def train(
                 ratio = current_lr / lr
                 pg['lr'] = base * ratio  # scale proportionally
 
+            scaler.unscale_(optimizer)
             nn.utils.clip_grad_norm_(model.parameters(), clip_grad_norm)
-            optimizer.step()
+            scaler.step(optimizer)
+            scaler.update()
             optimizer.zero_grad()
 
             # Collect metrics
@@ -285,7 +307,8 @@ def train(
 
             # Eval
             if eval_loader and global_step % eval_every == 0:
-                ev = evaluate(model, eval_loader, device)
+                ev = evaluate(model, eval_loader, device,
+                              use_amp=use_amp, amp_dtype=amp_dtype)
                 metrics.eval_steps.append(global_step)
                 metrics.eval_losses.append(ev['eval_loss'])
                 metrics.eval_ppls.append(ev['eval_ppl'])
@@ -308,7 +331,8 @@ def train(
 
     # Final eval
     if eval_loader:
-        ev = evaluate(model, eval_loader, device)
+        ev = evaluate(model, eval_loader, device,
+                      use_amp=use_amp, amp_dtype=amp_dtype)
         metrics.eval_steps.append(global_step)
         metrics.eval_losses.append(ev['eval_loss'])
         metrics.eval_ppls.append(ev['eval_ppl'])
