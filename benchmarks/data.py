@@ -143,6 +143,7 @@ def _get_tokenizer(name: str = 'gpt2'):
     if AutoTokenizer is None:
         return None
     tok = AutoTokenizer.from_pretrained(name)
+    tok.model_max_length = 1_000_000  # We handle seq_len ourselves via chunking
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     return tok

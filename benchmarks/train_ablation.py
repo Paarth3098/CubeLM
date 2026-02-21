@@ -115,10 +115,12 @@ def main():
         train_loader = load_wikitext(
             variant=variant, split='train',
             seq_len=tp['seq_len'], batch_size=tp['batch_size'],
+            max_vocab_size=vocab_size,
         )
         eval_loader = load_wikitext(
             variant=variant, split='validation',
             seq_len=tp['seq_len'], batch_size=tp['batch_size'],
+            max_vocab_size=vocab_size,
         )
         if train_loader is None:
             print("Falling back to random data")

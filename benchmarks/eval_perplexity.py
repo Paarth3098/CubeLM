@@ -150,6 +150,7 @@ def main():
     # Build model
     cube_config = get_ablation_configs(args.scale)[args.variant]
     model_hparams = get_model_hparams(args.variant, args.scale)
+    vocab_size = model_hparams['vocab_size']
     model = BenchmarkLM(cube_config=cube_config, **model_hparams)
 
     if args.checkpoint:
@@ -176,6 +177,7 @@ def main():
             loader = load_wikitext(
                 variant=variant, split='test',
                 seq_len=seq_len, batch_size=batch_size,
+                max_vocab_size=vocab_size,
             )
             if loader is None:
                 loader = load_random(
