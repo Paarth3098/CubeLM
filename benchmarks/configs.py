@@ -182,7 +182,7 @@ _CUBE_MAX8GB = replace(
     d_model=1024,
     n_levels=8,
     log2_hashmap_size=18,       # 2^18 = 262K entries per level
-    d_feature=4,
+    d_feature=8,
     modulation_rank=16,
     n_retrieval_steps=3,
     K_per_step=2,
