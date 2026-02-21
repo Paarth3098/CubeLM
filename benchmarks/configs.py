@@ -199,8 +199,8 @@ MODEL_HPARAMS_MAX8GB = dict(
 
 TRAIN_HPARAMS_MAX8GB = dict(
     seq_len=256,
-    batch_size=4,               # micro-batch (VRAM limited)
-    gradient_accumulation=8,    # effective batch = 32
+    batch_size=8,               # bigger micro-batch (fits in 3GB headroom)
+    gradient_accumulation=4,    # effective batch = 32 (same quality, 2x faster)
     lr=1.5e-4,                  # lower LR for larger model
     weight_decay=0.1,
     total_steps=50_000,         # ~410M tokens (1.14 tok/param for 350M)
