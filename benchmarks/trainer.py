@@ -1,0 +1,309 @@
+"""
+Training engine shared across all benchmark scripts.
+
+Provides a single `train()` function that handles:
+  - Forward/backward with gradient accumulation
+  - Auxiliary losses (topological, type diversity, type specialization)
+  - Warmup + cosine LR schedule
+  - Periodic evaluation
+  - Checkpoint saving
+  - Metric collection for downstream comparison
+"""
+
+import json
+import math
+import os
+import time
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch.utils.data import DataLoader
+
+from cubelm import CubeLMv2Config
+from cubelm.losses import TopologicalLoss, TypeSpecializationLoss
+
+from benchmarks.model import BenchmarkLM
+
+
+@dataclass
+class TrainMetrics:
+    """Collected during training for later comparison."""
+    variant: str = ''
+    steps: List[int] = field(default_factory=list)
+    lm_losses: List[float] = field(default_factory=list)
+    topo_losses: List[float] = field(default_factory=list)
+    type_entropies: List[float] = field(default_factory=list)
+    eval_losses: List[float] = field(default_factory=list)
+    eval_ppls: List[float] = field(default_factory=list)
+    eval_steps: List[int] = field(default_factory=list)
+    coord_spreads: List[float] = field(default_factory=list)
+    step_coord_diffs: List[float] = field(default_factory=list)
+    total_time_s: float = 0.0
+    total_params: int = 0
+
+    def save(self, path: str):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        with open(path, 'w') as f:
+            json.dump(asdict(self), f, indent=2)
+
+    @classmethod
+    def load(cls, path: str) -> 'TrainMetrics':
+        with open(path) as f:
+            return cls(**json.load(f))
+
+
+def _cosine_lr(step: int, warmup: int, total: int, lr: float) -> float:
+    if step < warmup:
+        return lr * step / max(warmup, 1)
+    progress = (step - warmup) / max(total - warmup, 1)
+    return lr * 0.5 * (1.0 + math.cos(math.pi * progress))
+
+
+def _compute_aux_losses(
+    cube_result,
+    pooled: torch.Tensor,
+    cube_config: CubeLMv2Config,
+    topo_loss_fn: TopologicalLoss,
+    spec_loss_fn: TypeSpecializationLoss,
+    step: int,
+) -> Dict[str, torch.Tensor]:
+    """Compute all auxiliary losses from a CubeResult."""
+    aux = {}
+    device = pooled.device
+
+    # Topological loss
+    if cube_config.use_topological_loss:
+        raw_topo = topo_loss_fn(pooled.detach(), cube_result.all_centers)
+        # Warmup ramp
+        if step < cube_config.topo_warmup_steps:
+            ramp = 0.0
+        else:
+            elapsed = step - cube_config.topo_warmup_steps
+            ramp = min(1.0, elapsed / max(cube_config.topo_rampup_steps, 1))
+        aux['topo'] = ramp * cube_config.topo_loss_weight * raw_topo
+
+    # Type diversity (maximize entropy)
+    if cube_config.use_memory_types and cube_result.type_weights is not None:
+        tw = cube_result.type_weights
+        entropy = -(tw * torch.log(tw + 1e-8)).sum(-1).mean()
+        aux['type_div'] = -cube_config.type_diversity_weight * entropy
+        aux['_type_entropy'] = entropy  # for logging only
+
+    # Type specialization (penalize identical types)
+    if (cube_config.use_memory_types
+            and cube_result.per_type_features is not None):
+        spec = spec_loss_fn(cube_result.per_type_features)
+        aux['type_spec'] = cube_config.type_specialization_weight * spec
+
+    return aux
+
+
+@torch.no_grad()
+def evaluate(
+    model: BenchmarkLM,
+    eval_loader: DataLoader,
+    device: torch.device,
+    max_batches: int = 50,
+) -> Dict[str, float]:
+    """Compute eval loss and perplexity."""
+    model.eval()
+    total_loss = 0.0
+    total_tokens = 0
+
+    for i, batch in enumerate(eval_loader):
+        if i >= max_batches:
+            break
+        ids = batch['input_ids'].to(device)
+        logits, _ = model(ids)
+        loss = F.cross_entropy(
+            logits[:, :-1].reshape(-1, model.vocab_size),
+            ids[:, 1:].reshape(-1),
+            reduction='sum',
+        )
+        total_loss += loss.item()
+        total_tokens += ids[:, 1:].numel()
+
+    avg_loss = total_loss / max(total_tokens, 1)
+    ppl = math.exp(min(avg_loss, 20))  # cap to avoid overflow
+    model.train()
+    return {'eval_loss': avg_loss, 'eval_ppl': ppl}
+
+
+def train(
+    variant: str,
+    model: BenchmarkLM,
+    cube_config: CubeLMv2Config,
+    train_loader: DataLoader,
+    eval_loader: Optional[DataLoader],
+    device: torch.device,
+    total_steps: int = 10_000,
+    lr: float = 3e-4,
+    warmup_steps: int = 500,
+    gradient_accumulation: int = 4,
+    clip_grad_norm: float = 1.0,
+    eval_every: int = 500,
+    save_every: int = 2000,
+    save_dir: str = 'checkpoints',
+    log_every: int = 50,
+) -> TrainMetrics:
+    """Train a BenchmarkLM and collect metrics."""
+    model = model.to(device)
+    model.train()
+
+    # Optimizer with separate param groups
+    optimizer = torch.optim.AdamW([
+        {'params': list(model.cube.grid_params()), 'lr': lr * 0.1,
+         'weight_decay': 0.0},
+        {'params': list(model.cube.gru_params()), 'lr': lr * 0.5},
+        {'params': list(model.cube.controller_params()), 'lr': lr},
+        {'params': [
+            p for n, p in model.named_parameters()
+            if 'cube' not in n
+        ], 'lr': lr, 'weight_decay': 0.1},
+    ])
+
+    topo_loss_fn = TopologicalLoss()
+    spec_loss_fn = TypeSpecializationLoss()
+
+    metrics = TrainMetrics(
+        variant=variant,
+        total_params=model.param_count(),
+    )
+
+    start_time = time.time()
+    data_iter = iter(train_loader)
+    accumulated_loss = 0.0
+    global_step = 0
+    micro_step = 0
+
+    print(f"\n{'='*70}")
+    print(f"  Training: {variant} | {model.param_count()/1e6:.1f}M params | "
+          f"device={device}")
+    print(f"  steps={total_steps} | batch={train_loader.batch_size} | "
+          f"grad_accum={gradient_accumulation}")
+    print(f"{'='*70}\n")
+
+    while global_step < total_steps:
+        # Get next batch (loop over dataset)
+        try:
+            batch = next(data_iter)
+        except StopIteration:
+            data_iter = iter(train_loader)
+            batch = next(data_iter)
+
+        ids = batch['input_ids'].to(device)
+
+        # Forward
+        logits, cube_result = model(ids)
+        lm_loss = F.cross_entropy(
+            logits[:, :-1].reshape(-1, model.vocab_size),
+            ids[:, 1:].reshape(-1),
+        )
+
+        # Aux losses
+        pooled = model.encode(ids)
+        aux = _compute_aux_losses(
+            cube_result, pooled, cube_config,
+            topo_loss_fn, spec_loss_fn, global_step,
+        )
+        aux_total = sum(v for k, v in aux.items() if not k.startswith('_'))
+        total_loss = (lm_loss + aux_total) / gradient_accumulation
+
+        total_loss.backward()
+        accumulated_loss += lm_loss.item()
+        micro_step += 1
+
+        # Gradient accumulation step
+        if micro_step % gradient_accumulation == 0:
+            # LR schedule
+            current_lr = _cosine_lr(global_step, warmup_steps, total_steps, lr)
+            for pg in optimizer.param_groups:
+                base = pg.get('lr', lr)
+                ratio = current_lr / lr
+                pg['lr'] = base * ratio  # scale proportionally
+
+            nn.utils.clip_grad_norm_(model.parameters(), clip_grad_norm)
+            optimizer.step()
+            optimizer.zero_grad()
+
+            # Collect metrics
+            avg_lm = accumulated_loss / gradient_accumulation
+            metrics.steps.append(global_step)
+            metrics.lm_losses.append(avg_lm)
+
+            topo_val = aux.get('topo', torch.tensor(0.0)).item()
+            metrics.topo_losses.append(topo_val)
+
+            ent_val = aux.get('_type_entropy', torch.tensor(0.0)).item()
+            metrics.type_entropies.append(ent_val)
+
+            metrics.coord_spreads.append(
+                cube_result.all_centers.std(dim=0).mean().item()
+            )
+
+            # Step coord divergence
+            K = cube_config.K_per_step
+            n_steps = cube_config.n_retrieval_steps
+            if cube_config.use_iterative_retrieval and n_steps > 1:
+                c = cube_result.all_centers.detach()
+                diff = (c[:, :K] - c[:, K:2*K]).abs().mean().item()
+                metrics.step_coord_diffs.append(diff)
+
+            # Log
+            if global_step % log_every == 0:
+                parts = [f"step {global_step:5d}",
+                         f"lm={avg_lm:.4f}"]
+                if cube_config.use_topological_loss:
+                    parts.append(f"topo={topo_val:.4f}")
+                if cube_config.use_memory_types:
+                    parts.append(f"ent={ent_val:.3f}")
+                parts.append(f"k={cube_result.k_values.float().mean():.1f}")
+                parts.append(f"lr={current_lr:.2e}")
+                print('  ' + ' | '.join(parts))
+
+            accumulated_loss = 0.0
+            global_step += 1
+
+            # Eval
+            if eval_loader and global_step % eval_every == 0:
+                ev = evaluate(model, eval_loader, device)
+                metrics.eval_steps.append(global_step)
+                metrics.eval_losses.append(ev['eval_loss'])
+                metrics.eval_ppls.append(ev['eval_ppl'])
+                print(f"  >>> EVAL step {global_step}: "
+                      f"loss={ev['eval_loss']:.4f} ppl={ev['eval_ppl']:.2f}")
+
+            # Save
+            if global_step % save_every == 0:
+                ckpt_path = os.path.join(save_dir, variant,
+                                         f'step_{global_step}.pt')
+                os.makedirs(os.path.dirname(ckpt_path), exist_ok=True)
+                torch.save({
+                    'step': global_step,
+                    'model': model.state_dict(),
+                    'optimizer': optimizer.state_dict(),
+                }, ckpt_path)
+                print(f"  >>> Saved {ckpt_path}")
+
+    metrics.total_time_s = time.time() - start_time
+
+    # Final eval
+    if eval_loader:
+        ev = evaluate(model, eval_loader, device)
+        metrics.eval_steps.append(global_step)
+        metrics.eval_losses.append(ev['eval_loss'])
+        metrics.eval_ppls.append(ev['eval_ppl'])
+        print(f"\n  FINAL EVAL: loss={ev['eval_loss']:.4f} "
+              f"ppl={ev['eval_ppl']:.2f}")
+
+    # Save metrics
+    metrics_path = os.path.join(save_dir, variant, 'metrics.json')
+    metrics.save(metrics_path)
+    print(f"  Metrics saved to {metrics_path}")
+    print(f"  Total time: {metrics.total_time_s/60:.1f} min\n")
+
+    return metrics

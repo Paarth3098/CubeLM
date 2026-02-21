@@ -1,0 +1,117 @@
+"""
+Shared model definition for benchmarks.
+
+TinySphereLM: a minimal transformer + CubeLM v2 module.
+Small enough to train on an 8GB RTX 3060 Ti, big enough
+to show whether the architecture features work.
+"""
+
+import torch
+import torch.nn as nn
+
+from cubelm import CubeLMv2Config, CubeLMv2Module, CubeResult
+
+
+class TransformerBlock(nn.Module):
+    """Pre-norm transformer block with MHA + FFN."""
+
+    def __init__(self, d_model: int, n_heads: int, dropout: float = 0.0):
+        super().__init__()
+        self.attn = nn.MultiheadAttention(
+            d_model, n_heads, batch_first=True, dropout=dropout,
+        )
+        self.ff = nn.Sequential(
+            nn.Linear(d_model, d_model * 4),
+            nn.GELU(),
+            nn.Linear(d_model * 4, d_model),
+            nn.Dropout(dropout),
+        )
+        self.ln1 = nn.LayerNorm(d_model)
+        self.ln2 = nn.LayerNorm(d_model)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        normed = self.ln1(x)
+        x = x + self.attn(normed, normed, normed, need_weights=False)[0]
+        x = x + self.ff(self.ln2(x))
+        return x
+
+
+class BenchmarkLM(nn.Module):
+    """Minimal transformer + CubeLM v2 for benchmarking.
+
+    Architecture:
+      embed -> n_early layers -> pool -> CubeLM v2 -> prepend tokens
+      -> n_late layers -> head
+    """
+
+    def __init__(
+        self,
+        vocab_size: int,
+        d_model: int,
+        n_heads: int,
+        n_early: int,
+        n_late: int,
+        cube_config: CubeLMv2Config,
+        dropout: float = 0.0,
+    ):
+        super().__init__()
+        self.d_model = d_model
+        self.vocab_size = vocab_size
+        self.embed = nn.Embedding(vocab_size, d_model)
+        self.pos_embed = nn.Embedding(4096, d_model)  # max seq len
+        self.early = nn.ModuleList(
+            [TransformerBlock(d_model, n_heads, dropout) for _ in range(n_early)]
+        )
+        self.late = nn.ModuleList(
+            [TransformerBlock(d_model, n_heads, dropout) for _ in range(n_late)]
+        )
+        self.cube = CubeLMv2Module(cube_config)
+        self.head = nn.Linear(d_model, vocab_size, bias=False)
+        self.ln_f = nn.LayerNorm(d_model)
+        self.drop = nn.Dropout(dropout)
+
+        self._init_weights()
+
+    def _init_weights(self):
+        for m in self.modules():
+            if isinstance(m, nn.Linear):
+                nn.init.normal_(m.weight, std=0.02)
+                if m.bias is not None:
+                    nn.init.zeros_(m.bias)
+            elif isinstance(m, nn.Embedding):
+                nn.init.normal_(m.weight, std=0.02)
+
+    def forward(self, input_ids: torch.Tensor):
+        B, S = input_ids.shape
+        pos = torch.arange(S, device=input_ids.device).unsqueeze(0)
+        x = self.drop(self.embed(input_ids) + self.pos_embed(pos))
+
+        for block in self.early:
+            x = block(x)
+
+        pooled = x.mean(dim=1)  # (B, d_model)
+        cube_result = self.cube(pooled)
+
+        cube_tokens = cube_result.tokens  # (B, K_max, d_model)
+        x = torch.cat([cube_tokens, x], dim=1)
+
+        for block in self.late:
+            x = block(x)
+
+        K_max = cube_tokens.shape[1]
+        x = x[:, K_max:, :]
+
+        logits = self.head(self.ln_f(x))  # (B, S, vocab_size)
+        return logits, cube_result
+
+    def param_count(self) -> int:
+        return sum(p.numel() for p in self.parameters())
+
+    def encode(self, input_ids: torch.Tensor) -> torch.Tensor:
+        """Run early layers and return pooled representation."""
+        B, S = input_ids.shape
+        pos = torch.arange(S, device=input_ids.device).unsqueeze(0)
+        x = self.embed(input_ids) + self.pos_embed(pos)
+        for block in self.early:
+            x = block(x)
+        return x.mean(dim=1)
