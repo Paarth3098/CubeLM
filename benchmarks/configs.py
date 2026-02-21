@@ -8,7 +8,7 @@ Scales:
   - small  (~22M params)  — original config
   - medium (~80M params)  — d_model=512, 6 levels
   - large  (~150M params) — d_model=768, 8 levels
-  - max8gb (~250M params) — d_model=1024, squeeze into 8GB VRAM w/ AMP
+  - max8gb (~350M params) — d_model=1024, squeeze into 8GB VRAM w/ AMP
 """
 
 from dataclasses import replace
@@ -173,7 +173,7 @@ VANILLA_HPARAMS_LARGE = dict(
 )
 
 # ─────────────────────────────────────────────────────────
-# MAX8GB scale (~250M params) — squeeze maximum into 8GB VRAM
+# MAX8GB scale (~350M params) — squeeze maximum into 8GB VRAM
 # Requires: --amp --activation-checkpointing
 # ─────────────────────────────────────────────────────────
 
@@ -181,7 +181,7 @@ _CUBE_MAX8GB = replace(
     _CUBE_BASE,
     d_model=1024,
     n_levels=8,
-    log2_hashmap_size=17,       # 2^17 = 131K entries per level (moderate)
+    log2_hashmap_size=18,       # 2^18 = 262K entries per level
     d_feature=4,
     modulation_rank=16,
     n_retrieval_steps=3,
@@ -192,8 +192,8 @@ MODEL_HPARAMS_MAX8GB = dict(
     vocab_size=32000,
     d_model=1024,
     n_heads=16,
-    n_early=4,
-    n_late=4,
+    n_early=6,
+    n_late=6,
     dropout=0.1,
 )
 
@@ -201,7 +201,7 @@ TRAIN_HPARAMS_MAX8GB = dict(
     seq_len=256,
     batch_size=4,               # smaller batch, more grad_accum
     gradient_accumulation=8,    # effective batch = 32
-    lr=2e-4,                    # slightly lower LR for larger model
+    lr=1.5e-4,                  # lower LR for larger model
     weight_decay=0.1,
     total_steps=10_000,
     warmup_steps=500,
@@ -211,13 +211,13 @@ TRAIN_HPARAMS_MAX8GB = dict(
     seed=42,
 )
 
-# Vanilla max8gb: extra layers (6+6=12) to match CubeLM param count
+# Vanilla max8gb: extra layers (8+8=16) to match CubeLM param count
 VANILLA_HPARAMS_MAX8GB = dict(
     vocab_size=32000,
     d_model=1024,
     n_heads=16,
-    n_early=6,
-    n_late=6,
+    n_early=8,
+    n_late=8,
     dropout=0.1,
 )
 
