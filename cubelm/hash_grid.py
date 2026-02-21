@@ -28,19 +28,33 @@ class HashLevel(nn.Module):
         self.table = nn.Embedding(hashmap_size, d_feature)
         nn.init.uniform_(self.table.weight, -1e-4, 1e-4)
 
+        # Fixed corner offsets for trilinear interpolation (avoid creating tensor on device in forward)
+        self.register_buffer(
+            '_corner_offsets',
+            torch.tensor(
+                [[0, 0, 0], [0, 0, 1], [0, 1, 0], [0, 1, 1],
+                 [1, 0, 0], [1, 0, 1], [1, 1, 0], [1, 1, 1]],
+                dtype=torch.long,
+            ),
+        )
+
         self.has_mod = modulation_rank > 0
         if self.has_mod:
             self.mod_table = nn.Embedding(hashmap_size, modulation_rank)
             nn.init.uniform_(self.mod_table.weight, -1e-4, 1e-4)
 
     def _hash(self, coords_int: torch.Tensor) -> torch.Tensor:
-        """Spatial hash: (x*P1) XOR (y*P2) XOR (z*P3) mod T."""
-        x, y, z = coords_int[..., 0], coords_int[..., 1], coords_int[..., 2]
+        """Spatial hash: (x*P1) XOR (y*P2) XOR (z*P3) mod T. Uses int64 to avoid overflow on CUDA."""
+        # Ensure int64 so products (e.g. 127 * 2654435761) don't overflow
+        x = coords_int[..., 0].to(torch.int64)
+        y = coords_int[..., 1].to(torch.int64)
+        z = coords_int[..., 2].to(torch.int64)
         h = torch.bitwise_xor(
             x * HASH_PRIMES[0],
             torch.bitwise_xor(y * HASH_PRIMES[1], z * HASH_PRIMES[2]),
         )
-        return h.abs() % self.hashmap_size
+        # Non-negative modulo (handles negative from any platform quirk)
+        return torch.remainder(h.abs(), self.hashmap_size)
 
     def forward(self, coords: torch.Tensor) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
         """Trilinear lookup at this resolution.
@@ -52,23 +66,21 @@ class HashLevel(nn.Module):
             features:     (..., d_feature)
             mod_features: (..., modulation_rank) or None
         """
+        # Clamp to [0, 1] to avoid OOB from numerical drift / NaN / overflow in hash
+        coords = coords.clamp(0.0, 1.0)
+        coords = torch.nan_to_num(coords, nan=0.5, posinf=1.0, neginf=0.0)
         R = self.resolution
         scaled = coords * (R - 1)
 
         floor_c = scaled.floor().long().clamp(0, R - 2)
         frac = scaled - floor_c.float()
 
-        # 8 corner offsets for trilinear interpolation
-        offsets = torch.tensor(
-            [[0, 0, 0], [0, 0, 1], [0, 1, 0], [0, 1, 1],
-             [1, 0, 0], [1, 0, 1], [1, 1, 0], [1, 1, 1]],
-            dtype=torch.long, device=coords.device,
-        )  # (8, 3)
-
-        corners = floor_c.unsqueeze(-2) + offsets  # (..., 8, 3)
+        corners = floor_c.unsqueeze(-2) + self._corner_offsets  # (..., 8, 3)
         corners = corners.clamp(0, R - 1)
 
         indices = self._hash(corners)  # (..., 8)
+        # Clamp to valid embedding range (defensive for any hash/platform quirk)
+        indices = indices.clamp(0, self.hashmap_size - 1).long()
 
         # Lookup
         orig_shape = indices.shape
