@@ -1,0 +1,1020 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CubeLM: Parametric Memory Augmentation via Multi-Resolution Hash Grids for Language Models</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Crimson+Text:ital,wght@0,400;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap');
+
+  :root {
+    --wm-blue: #0053e2;
+    --wm-spark: #ffc220;
+    --wm-dark: #1a1a2e;
+    --wm-gray: #4a4a5a;
+  }
+
+  body {
+    font-family: 'Crimson Text', Georgia, 'Times New Roman', serif;
+    font-size: 11.5pt;
+    line-height: 1.58;
+    color: #1a1a2e;
+    background: #ffffff;
+  }
+
+  .paper {
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 48px 32px 80px;
+  }
+
+  h1 { font-size: 1.85em; font-weight: 700; color: var(--wm-dark); line-height: 1.2; }
+  h2 { font-size: 1.35em; font-weight: 700; color: var(--wm-blue); border-bottom: 1px solid #e5e7eb; padding-bottom: 4px; margin-top: 2em; }
+  h3 { font-size: 1.15em; font-weight: 700; color: var(--wm-dark); margin-top: 1.5em; }
+  h4 { font-size: 1.05em; font-weight: 600; color: var(--wm-gray); margin-top: 1.2em; }
+
+  a { color: var(--wm-blue); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .abstract {
+    background: #f8fafc;
+    border-left: 3px solid var(--wm-blue);
+    padding: 16px 24px;
+    margin: 24px 0;
+    font-size: 0.97em;
+  }
+
+  .eq-block {
+    font-family: 'IBM Plex Mono', 'Courier New', monospace;
+    font-size: 0.92em;
+    background: #f8f9fc;
+    border: 1px solid #e2e8f0;
+    border-radius: 6px;
+    padding: 14px 20px;
+    margin: 12px 0;
+    overflow-x: auto;
+    line-height: 1.7;
+  }
+
+  .diagram {
+    font-family: 'IBM Plex Mono', 'Courier New', monospace;
+    font-size: 0.82em;
+    background: #0f172a;
+    color: #e2e8f0;
+    border-radius: 8px;
+    padding: 20px 24px;
+    margin: 16px 0;
+    overflow-x: auto;
+    line-height: 1.5;
+    white-space: pre;
+  }
+  .diagram .hl { color: var(--wm-spark); font-weight: 500; }
+  .diagram .bl { color: #60a5fa; }
+  .diagram .gr { color: #4ade80; }
+  .diagram .pk { color: #f472b6; }
+  .diagram .gy { color: #94a3b8; }
+
+  table.paper-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 16px 0;
+    font-size: 0.92em;
+  }
+  table.paper-table th {
+    background: #f1f5f9;
+    color: var(--wm-dark);
+    font-weight: 600;
+    text-align: left;
+    padding: 8px 12px;
+    border-bottom: 2px solid var(--wm-blue);
+  }
+  table.paper-table td {
+    padding: 6px 12px;
+    border-bottom: 1px solid #e2e8f0;
+    vertical-align: top;
+  }
+  table.paper-table tr:hover { background: #f8fafc; }
+
+  .footnote {
+    font-size: 0.85em;
+    color: #6b7280;
+    border-top: 1px solid #e5e7eb;
+    padding-top: 8px;
+    margin-top: 24px;
+  }
+
+  .toc a {
+    display: block;
+    padding: 2px 0;
+    color: var(--wm-dark);
+    font-size: 0.95em;
+  }
+  .toc a:hover { color: var(--wm-blue); }
+  .toc .indent { padding-left: 20px; font-size: 0.92em; }
+
+  .ref { font-size: 0.92em; }
+  .ref li { margin-bottom: 4px; }
+
+  .caption {
+    font-size: 0.9em;
+    color: var(--wm-gray);
+    text-align: center;
+    margin-top: 8px;
+    font-style: italic;
+  }
+
+  .highlight { background: rgba(255, 194, 32, 0.15); padding: 1px 4px; border-radius: 3px; }
+  .key-term { font-weight: 600; color: var(--wm-blue); }
+
+  .box-diagram {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin: 16px 0;
+  }
+  .box-diagram .box {
+    border: 2px solid var(--wm-blue);
+    border-radius: 8px;
+    padding: 10px 16px;
+    text-align: center;
+    font-size: 0.88em;
+    font-weight: 600;
+    background: #f0f4ff;
+    min-width: 100px;
+  }
+  .box-diagram .box.accent {
+    border-color: var(--wm-spark);
+    background: #fffbeb;
+  }
+  .box-diagram .arrow {
+    font-size: 1.4em;
+    color: #94a3b8;
+  }
+</style>
+</head>
+<body>
+<div class="paper">
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<!-- TITLE & AUTHORS                                        -->
+<!-- ═══════════════════════════════════════════════════════ -->
+<div style="text-align: center; margin-bottom: 32px;">
+  <h1 style="margin-bottom: 8px;">CubeLM: Parametric Memory Augmentation via<br>Multi-Resolution Hash Grids for Language Models</h1>
+  <p style="font-size: 1.05em; color: var(--wm-gray); margin-bottom: 16px; font-style: italic;">
+    Topologically-Organized, Type-Specialized Spatial Memory with Causal Segment Retrieval
+  </p>
+  <p style="font-size: 0.95em; color: var(--wm-gray);">
+    SphereLM Research &nbsp;·&nbsp; 2025
+  </p>
+  <p style="font-size: 0.85em; color: #9ca3af; margin-top: 4px;">Working Paper — Experiment Results Pending</p>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<!-- TABLE OF CONTENTS                                      -->
+<!-- ═══════════════════════════════════════════════════════ -->
+<div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px 24px; margin-bottom: 32px;">
+  <h3 style="margin-top: 0; font-size: 1em; color: var(--wm-blue);">Table of Contents</h3>
+  <div class="toc">
+    <a href="#abstract">Abstract</a>
+    <a href="#sec1">1. Introduction</a>
+    <a href="#sec2">2. Related Work</a>
+    <a class="indent" href="#sec21">2.1 Retrieval-Augmented Language Models</a>
+    <a class="indent" href="#sec22">2.2 Neural Implicit Representations</a>
+    <a class="indent" href="#sec23">2.3 Memory-Augmented Neural Networks</a>
+    <a class="indent" href="#sec24">2.4 Mixture of Experts</a>
+    <a href="#sec3">3. Architecture</a>
+    <a class="indent" href="#sec31">3.1 Overview</a>
+    <a class="indent" href="#sec32">3.2 Multi-Resolution Hash Grid</a>
+    <a class="indent" href="#sec33">3.3 Query Conditioning (FiLM)</a>
+    <a class="indent" href="#sec34">3.4 Iterative Retrieval Controller</a>
+    <a class="indent" href="#sec35">3.5 Sub-Cube Extraction</a>
+    <a class="indent" href="#sec36">3.6 Token Pooling</a>
+    <a class="indent" href="#sec37">3.7 Causal Segment Retrieval</a>
+    <a class="indent" href="#sec38">3.8 Typed Memory</a>
+    <a class="indent" href="#sec39">3.9 Dynamic K Allocation</a>
+    <a class="indent" href="#sec310">3.10 Topological Loss</a>
+    <a href="#sec4">4. Training Details</a>
+    <a href="#sec5">5. Comparison with Related Architectures</a>
+    <a href="#sec6">6. Discussion</a>
+    <a href="#appendixA">Appendix A: Mathematical Formulation</a>
+    <a href="#appendixB">Appendix B: Architectural Hyperparameters</a>
+    <a href="#refs">References</a>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<!-- ABSTRACT                                               -->
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2 id="abstract">Abstract</h2>
+<div class="abstract">
+  <p>
+    We introduce <strong>CubeLM</strong>, a parametric memory module for language models that replaces external retrieval databases with a <em>learned, spatially-organized</em> hash grid. Inspired by multi-resolution hash encoding from neural radiance fields [Müller et al., 2022], CubeLM maps token sequences to 3D coordinates and retrieves learned feature vectors from an Instant-NGP-style hash grid. A GRU-based iterative controller performs multi-step retrieval—predicting centers, extracting local neighborhoods, and refining its search—mimicking associative memory chaining. To maintain autoregressive validity, we introduce <strong>causal segment retrieval</strong>: the input is split into <em>N</em> segments, and segment <em>s</em> receives memory tokens derived only from segments 0..<em>s</em>−1, guaranteeing zero future information leakage. The memory is further organized into <em>typed</em> channels (semantic, procedural, episodic) with learned routing and specialization losses, while a topological loss encourages semantically similar inputs to map to nearby coordinates. CubeLM adds no external database, requires no corpus index, and compresses knowledge into approximately 14M trainable hash table parameters.
+  </p>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<!-- 1. INTRODUCTION                                        -->
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2 id="sec1">1. Introduction</h2>
+
+<p>
+  Large language models store factual knowledge, procedural rules, and contextual patterns entirely within their billions of weight parameters [Petroni et al., 2019]. While remarkably effective, this design conflates the model's <em>computation</em> (the ability to reason) with its <em>storage</em> (the knowledge it can recall). Scaling knowledge therefore requires scaling the entire model, an increasingly expensive proposition.
+</p>
+<p>
+  Retrieval-augmented generation (RAG) approaches [Lewis et al., 2020; Borgeaud et al., 2022] separate storage from computation by querying an external corpus at inference time. These systems, however, introduce their own challenges: they depend on a frozen document store, require index construction and maintenance, and add latency from nearest-neighbor search.
+</p>
+<p>
+  A third path—<span class="highlight">parametric memory that is both learned and spatially organized</span>—remains largely unexplored. Neural implicit representations, particularly the multi-resolution hash encoding of Instant-NGP [Müller et al., 2022], demonstrate that spatial hash grids can compactly represent complex high-dimensional functions with constant-time lookup. Could a similar structure serve as an external memory for a language model?
+</p>
+<p>
+  We introduce <strong>CubeLM</strong>, a compact parametric memory module that maps language model hidden states to 3D coordinates and retrieves learned features from a multi-resolution hash grid. Our key contributions:
+</p>
+<ol style="padding-left: 24px; margin: 12px 0;">
+  <li><span class="key-term">Parametric Hash Grid Memory.</span> A multi-resolution hash grid (8 levels, 2<sup>18</sup> entries per level) stores learned features in a fixed-size structure with O(1) lookup, replacing kNN search over a corpus.</li>
+  <li><span class="key-term">Causal Segment Retrieval.</span> A segmented attention scheme that allows autoregressive models to retrieve from their own past without leaking future information.</li>
+  <li><span class="key-term">Iterative Refinement.</span> A GRU-based controller performs 3-step associative retrieval, where each step refines its search based on previously retrieved content.</li>
+  <li><span class="key-term">Topological Organization.</span> A distance-preserving loss encourages the hash grid to organize like a semantic atlas: similar content → nearby coordinates → shared grid features.</li>
+  <li><span class="key-term">Typed Memory Specialization.</span> Three memory channels (semantic, procedural, episodic) with learned routing and diversity/specialization losses prevent type collapse.</li>
+  <li><span class="key-term">Dynamic K Allocation.</span> A learned predictor adjusts the number of retrieved memory tokens per input, allowing the model to retrieve more for complex queries and less for simple ones.</li>
+</ol>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<!-- 2. RELATED WORK                                        -->
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2 id="sec2">2. Related Work</h2>
+
+<h3 id="sec21">2.1 Retrieval-Augmented Language Models</h3>
+<p>
+  <strong>kNN-LM</strong> [Khandelwal et al., 2020] augments a pretrained language model by interpolating its next-token distribution with a non-parametric distribution derived from k-nearest-neighbor lookup in a datastore of cached hidden states. While effective, kNN-LM requires storing the entire training set's hidden states—often hundreds of gigabytes.
+</p>
+<p>
+  <strong>RETRO</strong> [Borgeaud et al., 2022] interleaves cross-attention over retrieved document chunks into the transformer architecture. Retrieved passages are encoded by a frozen BERT-style encoder and injected via chunked cross-attention layers. RETRO's retrieval is non-parametric: it searches a frozen FAISS index at inference time.
+</p>
+<p>
+  <strong>Memorizing Transformers</strong> [Wu et al., 2022] extend the context window by maintaining a large kNN-searchable key-value cache of past activations. Each layer can attend to cached keys from prior sequences using approximate nearest-neighbor search.
+</p>
+<p>
+  <strong>Landmark Attention</strong> [Mohtashami &amp; Jaggi, 2023] introduces landmark tokens that summarize blocks of text, enabling efficient retrieval of relevant blocks during generation.
+</p>
+<p>
+  <em>How CubeLM differs:</em> All of the above rely on <em>non-parametric</em> retrieval over stored or cached representations. CubeLM's memory is entirely <em>parametric</em>—the hash grid's embedding tables are trained end-to-end. No external database, no index construction, no kNN search. Knowledge is compressed into the grid weights themselves.
+</p>
+
+<h3 id="sec22">2.2 Neural Implicit Representations</h3>
+<p>
+  <strong>NeRF</strong> [Mildenhall et al., 2020] represents scenes as continuous volumetric radiance fields parameterized by MLPs that map 3D coordinates to color and density. While groundbreaking, NeRF's per-coordinate MLP evaluation is slow.
+</p>
+<p>
+  <strong>Instant-NGP</strong> [Müller et al., 2022] replaces the large MLP with a multi-resolution hash encoding: each resolution level maintains a hash table of learned feature vectors, looked up via spatial hashing and trilinear interpolation. This reduces training time from hours to seconds while preserving quality. The hash grid provides O(1) lookup, compact storage, and automatic collision-based weight sharing.
+</p>
+<p>
+  <em>How CubeLM differs:</em> Instant-NGP encodes 3D spatial appearance (color, density). CubeLM repurposes the identical hash grid structure to encode <em>linguistic knowledge</em>, using learned 3D coordinates as an addressing scheme for semantic content rather than physical space.
+</p>
+
+<h3 id="sec23">2.3 Memory-Augmented Neural Networks</h3>
+<p>
+  <strong>Neural Turing Machines</strong> (NTM) [Graves et al., 2014] and <strong>Differentiable Neural Computers</strong> (DNC) [Graves et al., 2016] augment neural networks with external memory banks accessed via content-based and location-based addressing. Memory is organized as a flat matrix of slots read/written by learned controllers.
+</p>
+<p>
+  <strong>Memory Networks</strong> [Weston et al., 2015; Sukhbaatar et al., 2015] store facts as key-value pairs in memory slots and retrieve them via attention over keys.
+</p>
+<p>
+  <em>How CubeLM differs:</em> NTM/DNC use flat memory banks with sequential addressing. CubeLM uses a <em>spatially-structured</em> hash grid with multi-resolution hierarchy. Retrieval is coordinate-based (predict a 3D point, sample its neighborhood) rather than attention-over-all-slots, giving O(1) lookup cost regardless of memory size.
+</p>
+
+<h3 id="sec24">2.4 Mixture of Experts</h3>
+<p>
+  <strong>Switch Transformer</strong> [Fedus et al., 2022] and <strong>GShard</strong> [Lepikhin et al., 2021] route tokens to specialized expert FFNs via a learned gating function. This achieves parameter efficiency by activating only a subset of parameters per input.
+</p>
+<p>
+  <em>How CubeLM differs:</em> CubeLM's typed memory (semantic, procedural, episodic) shares a conceptual similarity with MoE routing—a learned router selects how to weight each memory type's contribution. However, CubeLM routes over <em>memory contents</em> (hash grid features) rather than <em>compute paths</em> (expert FFNs), and its spatial addressing scheme is fundamentally different from token-level expert routing.
+</p>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<!-- 3. ARCHITECTURE                                        -->
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2 id="sec3">3. Architecture</h2>
+
+<h3 id="sec31">3.1 Overview</h3>
+<p>
+  CubeLM augments a standard transformer language model by inserting a parametric memory module between the early and late transformer layers. The full data flow is:
+</p>
+
+<div class="box-diagram">
+  <div class="box">Input IDs</div>
+  <div class="arrow">→</div>
+  <div class="box">Embed + Pos</div>
+  <div class="arrow">→</div>
+  <div class="box">Early Layers<br><small>(causal)</small></div>
+  <div class="arrow">→</div>
+  <div class="box accent">Segment Pool<br><small>(seq → vec)</small></div>
+  <div class="arrow">→</div>
+  <div class="box accent">CubeLM<br><small>(hash grid)</small></div>
+  <div class="arrow">→</div>
+  <div class="box">Late Layers<br><small>(segment mask)</small></div>
+  <div class="arrow">→</div>
+  <div class="box">LM Head</div>
+</div>
+<p class="caption">Figure 1: High-level CubeLM architecture. Yellow boxes indicate the CubeLM-specific components.</p>
+
+<p>Within the CubeLM module itself, the pipeline is:</p>
+
+<div class="diagram"><span class="gy">┌─────────────────────────────────────────────────────────────────┐</span>
+<span class="gy">│</span>  <span class="bl">pooled vector</span> (B, d_model)                                    <span class="gy">│</span>
+<span class="gy">│</span>       │                                                         <span class="gy">│</span>
+<span class="gy">│</span>       ▼                                                         <span class="gy">│</span>
+<span class="gy">│</span>  ┌────────────────────────────────────────┐                      <span class="gy">│</span>
+<span class="gy">│</span>  │  <span class="hl">Iterative Controller</span> (3 steps)        │                      <span class="gy">│</span>
+<span class="gy">│</span>  │                                        │                      <span class="gy">│</span>
+<span class="gy">│</span>  │  Step t:                               │                      <span class="gy">│</span>
+<span class="gy">│</span>  │    1. <span class="bl">coord_net</span>(context) → centers     │                      <span class="gy">│</span>
+<span class="gy">│</span>  │    2. <span class="gr">extract_fn</span>(centers, context):    │                      <span class="gy">│</span>
+<span class="gy">│</span>  │       • Sub-cube 3×3×3 sampling        │                      <span class="gy">│</span>
+<span class="gy">│</span>  │       • Hash grid lookup (8 levels)     │                      <span class="gy">│</span>
+<span class="gy">│</span>  │       • FiLM conditioning               │                      <span class="gy">│</span>
+<span class="gy">│</span>  │       • Typed memory routing             │                      <span class="gy">│</span>
+<span class="gy">│</span>  │       • Attention pooling (27→1)         │                      <span class="gy">│</span>
+<span class="gy">│</span>  │    3. <span class="pk">GRU</span>(summary, context) → context'  │                      <span class="gy">│</span>
+<span class="gy">│</span>  │                                        │                      <span class="gy">│</span>
+<span class="gy">│</span>  │  Output: K_total tokens + centers       │                      <span class="gy">│</span>
+<span class="gy">│</span>  └────────────────────────────────────────┘                      <span class="gy">│</span>
+<span class="gy">│</span>       │                                                         <span class="gy">│</span>
+<span class="gy">│</span>       ▼                                                         <span class="gy">│</span>
+<span class="gy">│</span>  <span class="hl">Dynamic K Masking</span> → (B, K_max, d_model) + mask                 <span class="gy">│</span>
+<span class="gy">└─────────────────────────────────────────────────────────────────┘</span></div>
+<p class="caption">Figure 2: Internal CubeLM module data flow. The extract_fn closure captures the grid, conditioner, extractor, and pooling components.</p>
+
+
+<h3 id="sec32">3.2 Multi-Resolution Hash Grid</h3>
+<p>
+  The core spatial memory is a stack of <em>L</em> = 8 hash levels, directly adapted from Instant-NGP [Müller et al., 2022]. Each level <em>l</em> maintains a hash table of <em>T</em> = 2<sup>18</sup> = 262,144 entries, each storing a <em>d</em><sub>feature</sub> = 4-dimensional learned feature vector. Levels span resolutions from <em>r</em><sub>base</sub> = 4 to <em>r</em><sub>max</sub> = 128 in geometric progression:
+</p>
+<div class="eq-block">
+  r<sub>l</sub> = ⌊ r<sub>base</sub> · g<sup>l</sup> ⌋,  where  g = (r<sub>max</sub> / r<sub>base</sub>)<sup>1/(L-1)</sup>
+</div>
+<p>
+  For a query point <strong>x</strong> ∈ [0, 1]<sup>3</sup>, each level performs:
+</p>
+<ol style="padding-left: 24px;">
+  <li><strong>Scale:</strong> Compute <strong>x</strong><sub>l</sub> = <strong>x</strong> · (r<sub>l</sub> − 1)</li>
+  <li><strong>Voxelize:</strong> Find the enclosing voxel corner ⌊<strong>x</strong><sub>l</sub>⌋ and its 8 neighbors</li>
+  <li><strong>Hash:</strong> Map each corner <strong>c</strong> = (c<sub>x</sub>, c<sub>y</sub>, c<sub>z</sub>) to a table index via:
+    <div class="eq-block">
+      h(<strong>c</strong>) = (c<sub>x</sub> · 1) ⊕ (c<sub>y</sub> · 2654435761) ⊕ (c<sub>z</sub> · 805459861)  mod  T
+    </div>
+  </li>
+  <li><strong>Lookup:</strong> Fetch the 4-dim feature vector from the hash table at index h(<strong>c</strong>)</li>
+  <li><strong>Interpolate:</strong> Trilinear interpolation over the 8 corner features using fractional coordinates</li>
+</ol>
+<p>
+  Features from all levels are concatenated into a single vector of dimension <em>L</em> × <em>d</em><sub>feature</sub> = 8 × 4 = <strong>32</strong>.
+</p>
+
+<div class="diagram"><span class="gy">  Query point x ∈ [0,1]³</span>
+        │
+        ├──▶ <span class="bl">Level 1 (res=4)</span>   ─── hash ──▶ trilinear ──▶ f₁ ∈ ℝ⁴
+        ├──▶ <span class="bl">Level 2 (res=6)</span>   ─── hash ──▶ trilinear ──▶ f₂ ∈ ℝ⁴
+        ├──▶ <span class="bl">Level 3 (res=10)</span>  ─── hash ──▶ trilinear ──▶ f₃ ∈ ℝ⁴
+        ├──▶ <span class="bl">Level 4 (res=15)</span>  ─── hash ──▶ trilinear ──▶ f₄ ∈ ℝ⁴
+        ├──▶ <span class="bl">Level 5 (res=24)</span>  ─── hash ──▶ trilinear ──▶ f₅ ∈ ℝ⁴
+        ├──▶ <span class="bl">Level 6 (res=37)</span>  ─── hash ──▶ trilinear ──▶ f₆ ∈ ℝ⁴
+        ├──▶ <span class="bl">Level 7 (res=57)</span>  ─── hash ──▶ trilinear ──▶ f₇ ∈ ℝ⁴
+        └──▶ <span class="bl">Level 8 (res=128)</span> ─── hash ──▶ trilinear ──▶ f₈ ∈ ℝ⁴
+                                                           │
+                                                    <span class="hl">concat → f ∈ ℝ³²</span></div>
+<p class="caption">Figure 3: Multi-resolution hash grid lookup. Each level captures features at a different spatial scale. Coarse levels encode abstract patterns; fine levels encode specifics.</p>
+
+<p>
+  Crucially, the hash tables are initialized near-zero (uniform in [−10<sup>−4</sup>, 10<sup>−4</sup>]) and trained end-to-end via gradient descent. Hash collisions—where distinct coordinates map to the same table entry—act as an implicit regularizer: the network must learn to disambiguate colliding inputs through the FiLM conditioning mechanism (§3.3) and multi-resolution structure.
+</p>
+
+<h3 id="sec33">3.3 Query Conditioning (FiLM)</h3>
+<p>
+  Raw hash grid features are <em>content-agnostic</em>: the same 3D coordinate always returns the same features regardless of what the language model is processing. We make the memory <em>input-dependent</em> via two complementary mechanisms:
+</p>
+
+<h4>Per-Cell Modulation</h4>
+<p>
+  Each hash table entry stores an additional modulation vector of dimension <em>r</em> = 16 (the modulation rank). At query time, the pooled input representation <strong>q</strong> is projected to the modulation space, and a per-cell gate is computed:
+</p>
+<div class="eq-block">
+  gate(<strong>x</strong>, <strong>q</strong>) = σ( mod(<strong>x</strong>) · W<sub>mod</sub> <strong>q</strong> )
+  f'(<strong>x</strong>, <strong>q</strong>) = gate(<strong>x</strong>, <strong>q</strong>) ⊙ f(<strong>x</strong>)
+</div>
+<p>
+  This allows individual hash cells to activate or suppress their features based on the current query context. Cells storing knowledge about "derivatives" can amplify their signal when the input is about calculus and suppress it when discussing cooking.
+</p>
+
+<h4>FiLM Modulation</h4>
+<p>
+  After per-cell gating, global Feature-wise Linear Modulation (FiLM) [Perez et al., 2018] applies an affine transform derived from the query:
+</p>
+<div class="eq-block">
+  γ, β = MLP(<strong>q</strong>)     <span style="color: #94a3b8;">// each ∈ ℝ<sup>D<sub>feat</sub></sup></span>
+  f''(<strong>x</strong>, <strong>q</strong>) = (1 + γ) ⊙ f'(<strong>x</strong>, <strong>q</strong>) + β
+</div>
+<p>
+  The combination of local per-cell gating and global FiLM creates a powerful conditioning system: <em>which</em> cells are consulted is determined by spatial coordinates, but <em>how</em> they respond depends on the input content.
+</p>
+
+<h3 id="sec34">3.4 Iterative Retrieval Controller</h3>
+<p>
+  Real memory retrieval is rarely a one-shot process—recalling "calculus" might trigger "derivatives," which triggers "chain rule." CubeLM models this with a GRU-based iterative controller that performs <em>n</em><sub>steps</sub> = 3 retrieval cycles:
+</p>
+
+<div class="diagram"><span class="gy">  context₀ = pooled                      (initial context)</span>
+
+  <span class="hl">Step 1:</span>
+    centers₁ = σ(coord_net(context₀))    → <span class="bl">K=2 centers</span> in [0.05, 0.95]³
+    tokens₁  = extract_fn(centers₁)      → <span class="gr">K=2 tokens</span>  ∈ ℝ^d_model
+    context₁ = GRU(mean(tokens₁), context₀)
+
+  <span class="hl">Step 2:</span>
+    centers₂ = σ(coord_net(context₁))    → <span class="bl">K=2 centers</span>
+    tokens₂  = extract_fn(centers₂)      → <span class="gr">K=2 tokens</span>
+    context₂ = GRU(mean(tokens₂), context₁)
+
+  <span class="hl">Step 3:</span>
+    centers₃ = σ(coord_net(context₂))    → <span class="bl">K=2 centers</span>
+    tokens₃  = extract_fn(centers₃)      → <span class="gr">K=2 tokens</span>
+    context₃ = GRU(mean(tokens₃), context₂)
+
+  <span class="hl">Output:</span>
+    all_tokens  = cat(tokens₁, tokens₂, tokens₃) → <span class="pk">(B, 6, d_model)</span>
+    all_centers = cat(centers₁, centers₂, centers₃)
+    k_values    = predict_k(context₃)             → <span class="pk">dynamic K per sample</span></div>
+<p class="caption">Figure 4: The three-step iterative retrieval loop. The same coord_net is weight-shared across all steps; different outputs arise from different contexts.</p>
+
+<p>
+  Key design decisions:
+</p>
+<ul style="padding-left: 24px;">
+  <li><strong>GRU over LSTM:</strong> Fewer parameters (single gate vs. three), sufficient for 2–4 steps of context refinement.</li>
+  <li><strong>Weight-shared coord_net:</strong> The coordinate predictor is a 2-layer MLP (d_model → 2·d_model → K_per_step·3) shared across all steps. Different predictions emerge from different context vectors, not different weights.</li>
+  <li><strong>Sigmoid with margin:</strong> Predicted centers are mapped to [0.05, 0.95]³ to keep sub-cube neighborhoods fully within the unit cube.</li>
+  <li><strong>Summary = mean pooling:</strong> The GRU input is the mean of retrieved tokens at each step, providing a compact summary of what was just found.</li>
+</ul>
+
+<h3 id="sec35">3.5 Sub-Cube Extraction</h3>
+<p>
+  Each predicted center <strong>c</strong> ∈ [0.05, 0.95]³ defines a local neighborhood of 3 × 3 × 3 = 27 sample points:
+</p>
+<div class="eq-block">
+  p<sub>i,j,k</sub> = <strong>c</strong> + (i, j, k) · spacing,  i,j,k ∈ {−1, 0, +1}
+  spacing = 1 / (r<sub>max</sub> − 1) ≈ 0.0079  <span style="color: #94a3b8;">// for r<sub>max</sub>=128</span>
+</div>
+<p>
+  All 27 points are clamped to [0, 1]³ and queried in a single batched hash grid lookup. The spacing is chosen to match the finest resolution level, ensuring that the sub-cube captures exactly one voxel neighborhood at the highest resolution. At coarser levels, the same 27 points may fall within a single voxel, capturing broader context. This multi-scale view from a single set of sample points is a natural consequence of the multi-resolution design.
+</p>
+
+<h3 id="sec36">3.6 Token Pooling</h3>
+<p>
+  Each center's 27 sample points produce 27 conditioned feature vectors of dimension <em>D</em><sub>feat</sub> = 32. These must be compressed into a single token of dimension <em>d</em><sub>model</sub> for injection into the transformer. CubeLM uses <strong>learned cross-attention pooling</strong>:
+</p>
+<div class="eq-block">
+  q = W<sub>q</sub> · <strong>learnable_query</strong>   <span style="color: #94a3b8;">// single learned query vector</span>
+  k = W<sub>k</sub> · features<sub>27×D</sub>
+  v = W<sub>v</sub> · features<sub>27×D</sub>
+  attn = softmax(q · k<sup>T</sup> / √D)
+  pooled = MLP(attn · v)             <span style="color: #94a3b8;">// → ℝ<sup>d_model</sup></span>
+</div>
+<p>
+  A single learned query parameter cross-attends over the 27 value vectors, producing a weighted combination that is then projected to <em>d</em><sub>model</sub> via a 2-layer MLP with SiLU activation. This attention pooling learns which spatial positions within the sub-cube are most informative, rather than treating all 27 points equally.
+</p>
+
+<h3 id="sec37">3.7 Causal Segment Retrieval</h3>
+<p>
+  This is the critical mechanism that makes CubeLM compatible with autoregressive language modeling. The challenge: to retrieve memory tokens, we must pool the input sequence into a summary vector. But naive pooling over the full sequence leaks future information to early positions—violating the causal contract.
+</p>
+
+<h4>The Data Leakage Problem</h4>
+<p>
+  Consider a sequence of tokens [t<sub>1</sub>, t<sub>2</sub>, ..., t<sub>S</sub>]. If we pool the entire sequence into a single vector and use it to retrieve memory tokens that are prepended to the sequence, then position t<sub>1</sub> effectively sees information derived from t<sub>S</sub>—a clear causality violation.
+</p>
+
+<h4>Solution: Causal Segments</h4>
+<p>
+  We partition the sequence into <em>N</em> = 4 contiguous segments of equal size (<em>seg_size</em> = S/N). Memory retrieval is performed per-segment with a strict causal rule:
+</p>
+<ul style="padding-left: 24px;">
+  <li><strong>Segment 0:</strong> Receives <em>no</em> cube tokens. Processes with standard causal attention only. This is the "cold start" segment.</li>
+  <li><strong>Segment <em>s</em></strong> (s ≥ 1): Receives cube tokens derived from pool(segments 0..s−1). This pool summarizes only <em>past</em> segments, preserving causality.</li>
+</ul>
+
+<p>
+  The late transformer layers use a carefully constructed attention mask that enforces these visibility rules:
+</p>
+
+<div class="diagram"><span class="gy">  Sequence layout in late layers:</span>
+
+  <span class="hl">[cube₁ | cube₂ | cube₃ | tok_seg0 | tok_seg1 | tok_seg2 | tok_seg3]</span>
+   └─K──┘ └─K──┘ └─K──┘  └──S/4──┘  └──S/4──┘  └──S/4──┘  └──S/4──┘
+
+  <span class="gy">where cube_g = CubeLM(pool(segments 0..g)), K = K_max per group</span>
+
+  <span class="bl">Visibility rules:</span>
+  ┌──────────┬──────────────────────────────────────────────┐
+  │ Position │ Can see                                      │
+  ├──────────┼──────────────────────────────────────────────┤
+  │ cube₁    │ cube₁ + tok_seg0                             │
+  │ cube₂    │ cube₁ + cube₂ + tok_seg0 + tok_seg1          │
+  │ cube₃    │ cube₁ + cube₂ + cube₃ + tok_seg0..2          │
+  │ tok_seg0 │ causal original tokens only (<span class="pk">NO cube tokens</span>) │
+  │ tok_seg1 │ cube₁ + causal original tokens               │
+  │ tok_seg2 │ cube₁ + cube₂ + causal original tokens       │
+  │ tok_seg3 │ cube₁ + cube₂ + cube₃ + causal orig tokens   │
+  └──────────┴──────────────────────────────────────────────┘</div>
+<p class="caption">Figure 5: Causal segment attention mask. Each segment sees only cube tokens derived from strictly earlier segments. Segment 0 receives no cube tokens, serving as the "bootstrap" context.</p>
+
+<p>
+  This design is reminiscent of Memorizing Transformers' chunked approach [Wu et al., 2022], but with a fundamental difference: Memorizing Transformers cache <em>previous sequences'</em> activations, while CubeLM retrieves from a <em>parametric memory</em> within the <em>same</em> sequence. The causal segment mask ensures that each position's predictions are informed only by past context, even though the memory itself is shared across positions.
+</p>
+
+<h4>Cost Analysis</h4>
+<p>
+  With <em>N</em> = 4 segments, CubeLM runs the hash grid extraction <em>N</em> − 1 = 3 times per forward pass (once per non-zero segment). This represents approximately 3× the CubeLM compute cost compared to a hypothetical non-causal variant. However, the hash grid lookups are cheap (table indexing + trilinear interpolation), and the dominant cost remains the transformer attention layers.
+</p>
+
+<h3 id="sec38">3.8 Typed Memory</h3>
+<p>
+  Inspired by cognitive science's distinction between semantic memory (facts), procedural memory (skills), and episodic memory (events) [Tulving, 1972], CubeLM supports <em>typed</em> memory channels with learned routing.
+</p>
+
+<h4>Lightweight Mode (Default)</h4>
+<p>
+  In the default <code>lightweight</code> mode, a single shared hash grid is queried once, and three small linear projections create type-specific views:
+</p>
+<div class="eq-block">
+  f<sub>base</sub> = HashGrid(coords)              <span style="color: #94a3b8;">// shared grid, queried once</span>
+  f<sub>semantic</sub>   = W<sub>sem</sub> · f<sub>base</sub>
+  f<sub>procedural</sub> = W<sub>proc</sub> · f<sub>base</sub>
+  f<sub>episodic</sub>   = W<sub>epi</sub> · f<sub>base</sub>
+  w = softmax(Router(pooled))           <span style="color: #94a3b8;">// (B, 3) type weights</span>
+  f = Σ<sub>t</sub> w<sub>t</sub> · f<sub>t</sub>                       <span style="color: #94a3b8;">// weighted combination</span>
+</div>
+<p>
+  This adds only ~3K parameters per type (one linear D<sub>feat</sub>→D<sub>feat</sub> projection) versus ~14M for a full separate grid.
+</p>
+
+<h4>Full Mode</h4>
+<p>
+  In <code>full</code> mode, three completely separate <code>MultiResHashGrid</code> instances are maintained, each with independent hash tables. The router selects how to weight their outputs. This is ~3× the hash table parameters but allows each type to learn entirely independent spatial organizations.
+</p>
+
+<h4>Routing</h4>
+<p>
+  The router is a 2-layer MLP (d_model → d_model/4 → n_types) with SiLU activation, producing softmax weights over memory types. The router takes the pooled input vector as input, so routing decisions are content-dependent.
+</p>
+
+<h4>Regularization Losses</h4>
+<p>
+  Two auxiliary losses prevent degenerate routing:
+</p>
+<ul style="padding-left: 24px;">
+  <li><strong>Diversity Loss</strong> (λ<sub>div</sub> = 0.005): Maximizes the entropy of type weights across the batch. This prevents the router from collapsing to always select one type. Implemented as the negative weighted entropy: L<sub>div</sub> = −λ<sub>div</sub> · H(w).</li>
+  <li><strong>Specialization Loss</strong> (λ<sub>spec</sub> = 0.005): Minimizes the average cosine similarity between pairs of type-specific feature vectors. This encourages each type to learn <em>distinct</em> representations. L<sub>spec</sub> = λ<sub>spec</sub> · mean<sub>i&lt;j</sub>[ cos(f̄<sub>i</sub>, f̄<sub>j</sub>) ] where f̄<sub>t</sub> is the spatially-pooled feature for type <em>t</em>.</li>
+</ul>
+
+<h3 id="sec39">3.9 Dynamic K Allocation</h3>
+<p>
+  Not all inputs require the same amount of memory augmentation. A simple factual recall ("The capital of France is") may need one memory token, while a complex multi-step reasoning problem may benefit from all <em>K</em><sub>max</sub> = 6.
+</p>
+<p>
+  CubeLM's dynamic K predictor is a 2-layer MLP applied to the <em>final</em> iterative context (after all retrieval steps, so it has full information about what was retrieved):
+</p>
+<div class="eq-block">
+  k = σ(MLP(context<sub>final</sub>)) · (K<sub>max</sub> − K<sub>min</sub>) + K<sub>min</sub>
+  K = round(clamp(k, K<sub>min</sub>, K<sub>max</sub>))
+</div>
+<p>
+  During inference, tokens beyond position K are zero-masked by the <code>CubeLMInjector</code>. During training, a boolean mask derived from the rounded K values determines which tokens contribute to the attention computation.
+</p>
+
+<h3 id="sec310">3.10 Topological Loss</h3>
+<p>
+  The topological loss encourages the hash grid to behave like a <strong>semantic atlas</strong>: inputs with similar meaning should map to nearby 3D coordinates, creating organized regions in the coordinate space.
+</p>
+<p>
+  Given a batch of <em>B</em> samples:
+</p>
+<ol style="padding-left: 24px;">
+  <li>Compute pairwise cosine similarity of pooled embeddings: <strong>S</strong> ∈ ℝ<sup>B×B</sup></li>
+  <li>Compute pairwise L2 distance of average predicted coordinates: <strong>D</strong> ∈ ℝ<sup>B×B</sup></li>
+  <li>Normalize distances to [0, 1], invert similarities to get target distances</li>
+  <li>MSE between normalized distances and target distances (diagonal excluded)</li>
+</ol>
+<div class="eq-block">
+  S<sub>ij</sub> = cos(emb<sub>i</sub>, emb<sub>j</sub>)        <span style="color: #94a3b8;">// detached — no gradient into embeddings</span>
+  D<sub>ij</sub> = ‖c̄<sub>i</sub> − c̄<sub>j</sub>‖₂              <span style="color: #94a3b8;">// c̄ = mean over K centers per sample</span>
+  L<sub>topo</sub> = MSE(D<sub>norm</sub>, 1 − S)              <span style="color: #94a3b8;">// off-diagonal only</span>
+</div>
+<p>
+  The similarity matrix <strong>S</strong> is <em>detached</em>: gradients flow only into the coordinate prediction (the controller's coord_net), not into the embedding network. This design choice means the topological loss shapes <em>where</em> the controller points, not <em>what</em> the embeddings represent.
+</p>
+<p>
+  The loss uses a warmup schedule: zero weight for the first 1,000 steps (let the model learn basic representations first), then a linear ramp over 4,000 steps to the full weight λ<sub>topo</sub> = 0.01. This prevents the topological objective from dominating early training when embeddings are still random.
+</p>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<!-- 4. TRAINING DETAILS                                    -->
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2 id="sec4">4. Training Details</h2>
+
+<h3>4.1 Model Configurations</h3>
+<p>
+  We benchmark CubeLM at the <code>max8gb</code> scale, designed to squeeze maximum model capacity into an 8GB GPU (RTX 3060 Ti) with mixed-precision training:
+</p>
+
+<table class="paper-table">
+  <thead>
+    <tr><th>Component</th><th>CubeLM (max8gb)</th><th>Vanilla Baseline</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>d_model</td><td>1024</td><td>1024</td></tr>
+    <tr><td>Attention heads</td><td>16</td><td>16</td></tr>
+    <tr><td>Early layers</td><td>6</td><td>8</td></tr>
+    <tr><td>Late layers</td><td>6</td><td>8</td></tr>
+    <tr><td>Total transformer layers</td><td>12</td><td>16</td></tr>
+    <tr><td>CubeLM module</td><td>✓ (hash grid + controller)</td><td>✗</td></tr>
+    <tr><td>Total parameters</td><td>~277M</td><td>~277M (matched)</td></tr>
+    <tr><td>Vocab size</td><td colspan="2">32,000</td></tr>
+    <tr><td>Max sequence length</td><td colspan="2">4,096 (positional)</td></tr>
+  </tbody>
+</table>
+<p class="caption">Table 1: Model configurations. The vanilla baseline uses extra transformer layers (8+8 vs 6+6) to match the total parameter count of the CubeLM variant.</p>
+
+<h3>4.2 Optimizer Configuration</h3>
+<p>
+  CubeLM uses AdamW with <strong>separate parameter groups</strong> and distinct learning rates, reflecting the different optimization landscapes of each component:
+</p>
+
+<table class="paper-table">
+  <thead>
+    <tr><th>Parameter Group</th><th>Learning Rate</th><th>Weight Decay</th></tr>
+  </thead>
+  <tbody>
+    <tr><td>Hash grid tables</td><td>0.1× base LR = 1.5e-5</td><td>0.0</td></tr>
+    <tr><td>GRU context update</td><td>0.5× base LR = 7.5e-5</td><td>0.1</td></tr>
+    <tr><td>Controller + conditioner + router</td><td>1.0× base LR = 1.5e-4</td><td>0.1</td></tr>
+    <tr><td>Transformer (embed, layers, head)</td><td>1.0× base LR = 1.5e-4</td><td>0.1</td></tr>
+  </tbody>
+</table>
+<p class="caption">Table 2: Per-group optimizer settings. Hash grid tables use 10× lower LR and zero weight decay, as they function more like lookup tables than weight matrices.</p>
+
+<h3>4.3 Training Schedule</h3>
+<ul style="padding-left: 24px;">
+  <li><strong>Total steps:</strong> 50,000 (approximately 410M tokens at effective batch size 32 × seq_len 256)</li>
+  <li><strong>Warmup:</strong> Linear warmup over 2,000 steps (4% of training)</li>
+  <li><strong>Decay:</strong> Cosine decay from peak LR to ~0</li>
+  <li><strong>Gradient accumulation:</strong> 4 micro-batches of 8 = effective batch size 32</li>
+  <li><strong>Gradient clipping:</strong> Max norm 1.0</li>
+  <li><strong>Mixed precision:</strong> AMP with bfloat16 (no loss scaling needed)</li>
+  <li><strong>Activation checkpointing:</strong> Enabled for all transformer blocks</li>
+</ul>
+
+<h3>4.4 Loss Function</h3>
+<p>
+  The total loss is a weighted sum of the language modeling objective and three auxiliary losses:
+</p>
+<div class="eq-block">
+  L = L<sub>LM</sub> + λ<sub>topo</sub> · ramp(step) · L<sub>topo</sub> − λ<sub>div</sub> · H(w<sub>type</sub>) + λ<sub>spec</sub> · L<sub>spec</sub>
+
+  where:
+    L<sub>LM</sub>   = cross_entropy(logits, targets)     <span style="color: #94a3b8;">// standard next-token prediction</span>
+    L<sub>topo</sub>  = MSE(D<sub>coord</sub>, 1 − S<sub>embed</sub>)        <span style="color: #94a3b8;">// topological preservation</span>
+    H(w)   = −Σ w·log(w)                        <span style="color: #94a3b8;">// type routing entropy</span>
+    L<sub>spec</sub>  = mean cosine sim between types      <span style="color: #94a3b8;">// type specialization</span>
+
+    λ<sub>topo</sub> = 0.01,  λ<sub>div</sub> = 0.005,  λ<sub>spec</sub> = 0.005
+</div>
+
+<h3>4.5 Ablation Variants</h3>
+<p>
+  To isolate the contribution of each component, we train six ablation variants:
+</p>
+<table class="paper-table">
+  <thead>
+    <tr><th>Variant</th><th>Iterative</th><th>Topo Loss</th><th>Typed Memory</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><strong>vanilla</strong></td><td>—</td><td>—</td><td>—</td></tr>
+    <tr><td><strong>baseline</strong> (CubeLM v1)</td><td>✗</td><td>✗</td><td>✗</td></tr>
+    <tr><td><strong>+iterative</strong></td><td>✓</td><td>✗</td><td>✗</td></tr>
+    <tr><td><strong>+topo</strong></td><td>✗</td><td>✓</td><td>✗</td></tr>
+    <tr><td><strong>+types</strong></td><td>✗</td><td>✗</td><td>✓</td></tr>
+    <tr><td><strong>full v2</strong></td><td>✓</td><td>✓</td><td>✓</td></tr>
+  </tbody>
+</table>
+<p class="caption">Table 3: Ablation variants. Each variant toggles one feature at a time to measure its marginal contribution.</p>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<!-- 5. COMPARISON                                          -->
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2 id="sec5">5. Comparison with Related Architectures</h2>
+
+<table class="paper-table">
+  <thead>
+    <tr>
+      <th>Feature</th>
+      <th>kNN-LM</th>
+      <th>RETRO</th>
+      <th>Mem. Trans.</th>
+      <th>CubeLM</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><strong>Memory type</strong></td>
+      <td>Non-parametric</td>
+      <td>Non-parametric</td>
+      <td>Non-parametric</td>
+      <td class="highlight">Parametric</td>
+    </tr>
+    <tr>
+      <td><strong>Storage</strong></td>
+      <td>KV datastore</td>
+      <td>FAISS index</td>
+      <td>KV cache</td>
+      <td class="highlight">Hash grid weights</td>
+    </tr>
+    <tr>
+      <td><strong>Retrieval</strong></td>
+      <td>kNN search</td>
+      <td>kNN search</td>
+      <td>Approx. NN</td>
+      <td class="highlight">Coordinate prediction</td>
+    </tr>
+    <tr>
+      <td><strong>Lookup cost</strong></td>
+      <td>O(log N) or O(N)</td>
+      <td>O(log N)</td>
+      <td>O(log N)</td>
+      <td class="highlight">O(1)</td>
+    </tr>
+    <tr>
+      <td><strong>Trainable memory</strong></td>
+      <td>✗ (frozen store)</td>
+      <td>✗ (frozen index)</td>
+      <td>✗ (cached acts)</td>
+      <td class="highlight">✓ (end-to-end)</td>
+    </tr>
+    <tr>
+      <td><strong>Ext. database req.</strong></td>
+      <td>Yes (large)</td>
+      <td>Yes (large)</td>
+      <td>No (cache)</td>
+      <td class="highlight">No</td>
+    </tr>
+    <tr>
+      <td><strong>Causality method</strong></td>
+      <td>Past tokens only</td>
+      <td>Previous chunks</td>
+      <td>Past sequences</td>
+      <td class="highlight">Causal segments</td>
+    </tr>
+    <tr>
+      <td><strong>Multi-step retrieval</strong></td>
+      <td>✗</td>
+      <td>✗</td>
+      <td>✗</td>
+      <td class="highlight">✓ (GRU, 3 steps)</td>
+    </tr>
+    <tr>
+      <td><strong>Memory organization</strong></td>
+      <td>Flat</td>
+      <td>Chunked docs</td>
+      <td>Flat cache</td>
+      <td class="highlight">3D spatial + typed</td>
+    </tr>
+    <tr>
+      <td><strong>Additional params</strong></td>
+      <td>~0</td>
+      <td>Encoder + CA</td>
+      <td>KNN head</td>
+      <td>~14M (grid + ctrl)</td>
+    </tr>
+  </tbody>
+</table>
+<p class="caption">Table 4: Architectural comparison of CubeLM with related memory-augmented language models.</p>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<!-- 6. DISCUSSION                                          -->
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2 id="sec6">6. Discussion</h2>
+
+<h3>6.1 Why Parametric Memory Matters</h3>
+<p>
+  Non-parametric retrieval systems (kNN-LM, RETRO) are powerful but carry significant operational overhead: they require building, storing, and maintaining large indices that may reach hundreds of gigabytes. These indices are frozen at index-construction time and cannot adapt to new knowledge without re-indexing.
+</p>
+<p>
+  CubeLM's parametric approach compresses knowledge into ~14M hash table parameters (~56MB at float32). This memory is trained end-to-end with the language model, can be updated via continued training, and requires no external infrastructure. The hash grid is deployed as part of the model weights—no separate serving system needed.
+</p>
+
+<h3>6.2 The Spatial Organization Hypothesis</h3>
+<p>
+  The topological loss encodes a strong inductive bias: <em>semantically similar content should map to nearby 3D coordinates</em>. If this bias holds, then the hash grid naturally organizes into a semantic atlas where:
+</p>
+<ul style="padding-left: 24px;">
+  <li>Nearby coordinates share hash grid features (via interpolation)</li>
+  <li>Semantically related queries retrieve overlapping neighborhoods</li>
+  <li>The multi-resolution structure captures both broad semantic categories (coarse levels) and fine-grained distinctions (fine levels)</li>
+</ul>
+<p>
+  This is analogous to how the brain organizes cortical maps—nearby neurons process related stimuli [Kohonen, 1982]. Whether this analogy translates to practical improvements in language modeling is an empirical question we address in our experiments.
+</p>
+
+<h3>6.3 Trade-Offs and Limitations</h3>
+<p>
+  <strong>Computational cost.</strong> With <em>N</em> = 4 causal segments, CubeLM runs <em>N</em> − 1 = 3 CubeLM forward passes per training step. Each pass involves hash grid lookups, FiLM conditioning, attention pooling, and 3 iterative GRU steps. While individual operations are cheap (no kNN search), the cumulative overhead is non-trivial.
+</p>
+<p>
+  <strong>Segment 0 receives no memory.</strong> The first segment (25% of the sequence with <em>N</em>=4) processes with standard causal attention only. This is a necessary cost of causal validity but means the model must learn to generate the beginning of sequences without memory augmentation.
+</p>
+<p>
+  <strong>Fixed segment boundaries.</strong> The current implementation uses fixed-size segments (S/N tokens each). This means segment boundaries may fall mid-sentence or mid-concept. Adaptive segment boundaries based on content could improve retrieval quality.
+</p>
+<p>
+  <strong>Hash collisions.</strong> With 2<sup>18</sup> = 262K entries per level and potentially millions of distinct coordinate queries, hash collisions are inevitable. While collisions provide implicit regularization, they also limit the grid's capacity to store fine-grained distinctions. Larger hash tables (2<sup>20</sup> or 2<sup>22</sup>) could alleviate this at the cost of memory.
+</p>
+
+<h3>6.4 Future Work</h3>
+<ul style="padding-left: 24px;">
+  <li><strong>Adaptive segment boundaries:</strong> Learn where to split the sequence based on content, rather than using fixed-size chunks.</li>
+  <li><strong>Larger hash grids:</strong> Scale to 2<sup>20</sup>–2<sup>24</sup> entries per level, exploring the capacity-quality tradeoff.</li>
+  <li><strong>Scaling to billions of parameters:</strong> Apply CubeLM to larger base models (1B–7B) where the relative cost of the memory module decreases.</li>
+  <li><strong>Higher-dimensional coordinate spaces:</strong> Extend from 3D to higher dimensions for richer spatial organization.</li>
+  <li><strong>Continual learning:</strong> Investigate whether the hash grid can be updated with new knowledge without catastrophic forgetting of existing content.</li>
+  <li><strong>Visualization:</strong> Develop tools to visualize the learned 3D coordinate space and identify emergent semantic regions.</li>
+</ul>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<!-- APPENDIX A                                             -->
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2 id="appendixA">Appendix A: Mathematical Formulation</h2>
+
+<h3>A.1 Hash Grid Lookup</h3>
+<div class="eq-block">
+  <strong>Multi-resolution hash encoding:</strong>
+
+  f(<strong>x</strong>) = ⊕<sub>l=1</sub><sup>L</sup> interp(H<sub>l</sub>, ⌊<strong>x</strong> · r<sub>l</sub>⌋)
+
+  where:
+    ⊕         = concatenation over levels
+    H<sub>l</sub>        = hash table for level l, H<sub>l</sub> ∈ ℝ<sup>T × d<sub>f</sub></sup>
+    r<sub>l</sub>        = resolution at level l
+    interp    = trilinear interpolation over 8 corners
+    f(<strong>x</strong>)     ∈ ℝ<sup>L·d<sub>f</sub></sup> = ℝ³²  (for L=8, d<sub>f</sub>=4)
+</div>
+
+<h3>A.2 Spatial Hashing</h3>
+<div class="eq-block">
+  h(c<sub>x</sub>, c<sub>y</sub>, c<sub>z</sub>) = ((c<sub>x</sub> · 1) ⊕ (c<sub>y</sub> · 2654435761) ⊕ (c<sub>z</sub> · 805459861))  mod  T
+
+  where ⊕ is bitwise XOR, and T = 2<sup>18</sup> = 262,144
+</div>
+
+<h3>A.3 FiLM Conditioning</h3>
+<div class="eq-block">
+  <strong>Per-cell gating:</strong>
+  gate(<strong>x</strong>, <strong>q</strong>) = σ(Σ<sub>d</sub> mod<sub>d</sub>(<strong>x</strong>) · (W<sub>mod</sub><strong>q</strong>)<sub>d</sub>)
+  f'(<strong>x</strong>, <strong>q</strong>) = gate(<strong>x</strong>, <strong>q</strong>) · f(<strong>x</strong>)
+
+  <strong>FiLM:</strong>
+  [γ; β] = MLP<sub>FiLM</sub>(<strong>q</strong>),   γ, β ∈ ℝ<sup>D<sub>feat</sub></sup>
+  f''(<strong>x</strong>, <strong>q</strong>) = (1 + γ) ⊙ f'(<strong>x</strong>, <strong>q</strong>) + β
+</div>
+
+<h3>A.4 Topological Loss</h3>
+<div class="eq-block">
+  S<sub>ij</sub> = cos(emb<sub>i</sub>, emb<sub>j</sub>) = (emb<sub>i</sub> · emb<sub>j</sub>) / (‖emb<sub>i</sub>‖ · ‖emb<sub>j</sub>‖)    <span style="color: #94a3b8;">// detached</span>
+  c̄<sub>i</sub>  = (1/K) Σ<sub>k</sub> centers<sub>i,k</sub>
+  D<sub>ij</sub> = ‖c̄<sub>i</sub> − c̄<sub>j</sub>‖₂
+  D̃<sub>ij</sub> = D<sub>ij</sub> / max(D)
+
+  L<sub>topo</sub> = (1/|M|) Σ<sub>(i,j)∈M</sub> (D̃<sub>ij</sub> − (1 − S<sub>ij</sub>))²
+
+  where M = {(i,j) : i ≠ j}  (off-diagonal pairs)
+
+  <strong>Schedule:</strong>
+  λ(step) = 0                                  if step < 1000
+  λ(step) = λ<sub>topo</sub> · (step − 1000) / 4000      if 1000 ≤ step < 5000
+  λ(step) = λ<sub>topo</sub>                               if step ≥ 5000
+</div>
+
+<h3>A.5 Type Routing</h3>
+<div class="eq-block">
+  <strong>Router:</strong>
+  w = softmax(W₂ · SiLU(W₁ · pool(<strong>x</strong>)))    <span style="color: #94a3b8;">// w ∈ ℝ<sup>n_types</sup>, W₁ ∈ ℝ<sup>(d/4)×d</sup>, W₂ ∈ ℝ<sup>n_types×(d/4)</sup></span>
+
+  <strong>Type combination:</strong>
+  f = Σ<sub>t=1</sub><sup>n_types</sup> w<sub>t</sub> · proj<sub>t</sub>(f<sub>base</sub>)
+
+  <strong>Diversity loss (maximize entropy):</strong>
+  L<sub>div</sub> = −λ<sub>div</sub> · H(w) = −λ<sub>div</sub> · (−Σ<sub>t</sub> w̄<sub>t</sub> · log(w̄<sub>t</sub> + ε))
+
+  <strong>Specialization loss (minimize inter-type similarity):</strong>
+  L<sub>spec</sub> = λ<sub>spec</sub> · (2/(n(n−1))) · Σ<sub>i<j</sub> cos(f̄<sub>i</sub>, f̄<sub>j</sub>)
+</div>
+
+<h3>A.6 Dynamic K</h3>
+<div class="eq-block">
+  k<sub>raw</sub> = MLP(context<sub>final</sub>)     <span style="color: #94a3b8;">// scalar logit</span>
+  k = σ(k<sub>raw</sub>) · (K<sub>max</sub> − K<sub>min</sub>) + K<sub>min</sub>
+  K = clamp(round(k), K<sub>min</sub>, K<sub>max</sub>)
+
+  <strong>Masking:</strong>
+  mask<sub>n</sub> = 𝟙[n < K]      for n = 0, ..., K<sub>max</sub>−1
+  tokens' = tokens ⊙ mask
+</div>
+
+<h3>A.7 Iterative Controller</h3>
+<div class="eq-block">
+  ctx<sub>0</sub> = pool(early_layers(input))
+
+  for t = 1, ..., n<sub>steps</sub>:
+    raw<sub>t</sub>    = W₂ · SiLU(W₁ · ctx<sub>t-1</sub>)              <span style="color: #94a3b8;">// W₁ ∈ ℝ<sup>2d×d</sup>, W₂ ∈ ℝ<sup>(K·3)×2d</sup></span>
+    centers<sub>t</sub> = σ(raw<sub>t</sub>) · 0.9 + 0.05               <span style="color: #94a3b8;">// → [0.05, 0.95]³</span>
+    tokens<sub>t</sub>  = extract(centers<sub>t</sub>, ctx<sub>t-1</sub>)            <span style="color: #94a3b8;">// grid → condition → pool</span>
+    summary<sub>t</sub> = mean(tokens<sub>t</sub>)                        <span style="color: #94a3b8;">// (B, d)</span>
+    ctx<sub>t</sub>     = GRU(summary<sub>t</sub>, ctx<sub>t-1</sub>)                <span style="color: #94a3b8;">// context update</span>
+
+  output = concat(tokens<sub>1</sub>, ..., tokens<sub>n</sub>)            <span style="color: #94a3b8;">// (B, K<sub>total</sub>, d)</span>
+</div>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<!-- APPENDIX B                                             -->
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2 id="appendixB">Appendix B: Architectural Hyperparameters</h2>
+
+<table class="paper-table">
+  <thead>
+    <tr><th>Parameter</th><th>Value</th><th>Description</th></tr>
+  </thead>
+  <tbody>
+    <tr><td><code>d_model</code></td><td>1024</td><td>Transformer hidden dimension</td></tr>
+    <tr><td><code>n_levels</code></td><td>8</td><td>Hash grid resolution levels</td></tr>
+    <tr><td><code>base_resolution</code></td><td>4</td><td>Coarsest grid resolution</td></tr>
+    <tr><td><code>max_resolution</code></td><td>128</td><td>Finest grid resolution</td></tr>
+    <tr><td><code>log2_hashmap_size</code></td><td>18</td><td>2<sup>18</sup> = 262,144 entries/level</td></tr>
+    <tr><td><code>d_feature</code></td><td>4</td><td>Feature dim per level (total = 32)</td></tr>
+    <tr><td><code>use_per_cell_modulation</code></td><td>True</td><td>Enable per-cell query gating</td></tr>
+    <tr><td><code>modulation_rank</code></td><td>16</td><td>Dim of per-cell mod vectors</td></tr>
+    <tr><td><code>use_film</code></td><td>True</td><td>Enable FiLM conditioning</td></tr>
+    <tr><td><code>subcube_size</code></td><td>3</td><td>3×3×3 = 27 sample points</td></tr>
+    <tr><td><code>subcube_spacing</code></td><td>auto</td><td>1/max_resolution ≈ 0.0079</td></tr>
+    <tr><td><code>token_mode</code></td><td>pooled</td><td>K tokens (vs K×27 raw)</td></tr>
+    <tr><td><code>use_iterative_retrieval</code></td><td>True</td><td>Enable multi-step retrieval</td></tr>
+    <tr><td><code>n_retrieval_steps</code></td><td>3</td><td>GRU retrieval cycles</td></tr>
+    <tr><td><code>K_per_step</code></td><td>2</td><td>Centers per retrieval step</td></tr>
+    <tr><td><code>K_max</code></td><td>6</td><td>= K_per_step × n_steps</td></tr>
+    <tr><td><code>use_dynamic_k</code></td><td>True</td><td>Learned K prediction</td></tr>
+    <tr><td><code>K_min</code></td><td>1</td><td>Min retrieved tokens</td></tr>
+    <tr><td><code>n_causal_segments</code></td><td>4</td><td>Segments for causal retrieval</td></tr>
+    <tr><td><code>use_topological_loss</code></td><td>True</td><td>Topo regularization</td></tr>
+    <tr><td><code>topo_loss_weight</code></td><td>0.01</td><td>λ<sub>topo</sub></td></tr>
+    <tr><td><code>topo_warmup_steps</code></td><td>1000</td><td>Steps before topo ramp begins</td></tr>
+    <tr><td><code>topo_rampup_steps</code></td><td>4000</td><td>Linear ramp to full topo weight</td></tr>
+    <tr><td><code>use_memory_types</code></td><td>True</td><td>Enable typed memory channels</td></tr>
+    <tr><td><code>n_memory_types</code></td><td>3</td><td>Semantic, procedural, episodic</td></tr>
+    <tr><td><code>memory_type_mode</code></td><td>lightweight</td><td>Shared grid + projections</td></tr>
+    <tr><td><code>type_diversity_weight</code></td><td>0.005</td><td>λ<sub>div</sub></td></tr>
+    <tr><td><code>type_specialization_weight</code></td><td>0.005</td><td>λ<sub>spec</sub></td></tr>
+  </tbody>
+</table>
+<p class="caption">Table 5: Complete CubeLMv2Config hyperparameters for the max8gb scale.</p>
+
+<!-- ═══════════════════════════════════════════════════════ -->
+<!-- REFERENCES                                             -->
+<!-- ═══════════════════════════════════════════════════════ -->
+<h2 id="refs">References</h2>
+<ol class="ref" style="padding-left: 24px;">
+  <li>Borgeaud, S., et al. "Improving language models by retrieving from trillions of tokens." <em>ICML</em>, 2022.</li>
+  <li>Fedus, W., Zoph, B., &amp; Shazeer, N. "Switch Transformers: Scaling to trillion parameter models with simple and efficient sparsity." <em>JMLR</em>, 2022.</li>
+  <li>Graves, A., Wayne, G., &amp; Danihelka, I. "Neural Turing Machines." <em>arXiv:1410.5401</em>, 2014.</li>
+  <li>Graves, A., et al. "Hybrid computing using a neural network with dynamic external memory." <em>Nature</em>, 2016.</li>
+  <li>Khandelwal, U., et al. "Generalization through memorization: Nearest neighbor language models." <em>ICLR</em>, 2020.</li>
+  <li>Kohonen, T. "Self-organized formation of topologically correct feature maps." <em>Biological Cybernetics</em>, 1982.</li>
+  <li>Lepikhin, D., et al. "GShard: Scaling giant models with conditional computation and automatic sharding." <em>ICLR</em>, 2021.</li>
+  <li>Lewis, P., et al. "Retrieval-augmented generation for knowledge-intensive NLP tasks." <em>NeurIPS</em>, 2020.</li>
+  <li>Mildenhall, B., et al. "NeRF: Representing scenes as neural radiance fields for view synthesis." <em>ECCV</em>, 2020.</li>
+  <li>Mohtashami, A. &amp; Jaggi, M. "Landmark Attention: Random-access infinite context length for transformers." <em>NeurIPS Workshop</em>, 2023.</li>
+  <li>Müller, T., et al. "Instant neural graphics primitives with a multiresolution hash encoding." <em>ACM Trans. Graphics (SIGGRAPH)</em>, 2022.</li>
+  <li>Perez, E., et al. "FiLM: Visual reasoning with a general conditioning layer." <em>AAAI</em>, 2018.</li>
+  <li>Petroni, F., et al. "Language models as knowledge bases?" <em>EMNLP</em>, 2019.</li>
+  <li>Sukhbaatar, S., Szlam, A., Weston, J., &amp; Fergus, R. "End-to-end memory networks." <em>NeurIPS</em>, 2015.</li>
+  <li>Tulving, E. "Episodic and semantic memory." <em>Organization of Memory</em>, 1972.</li>
+  <li>Weston, J., Chopra, S., &amp; Bordes, A. "Memory networks." <em>ICLR</em>, 2015.</li>
+  <li>Wu, Y., et al. "Memorizing Transformers." <em>ICLR</em>, 2022.</li>
+</ol>
+
+<div class="footnote">
+  <p><sup>†</sup> This document describes the CubeLM v2 architecture as implemented in the SphereLM codebase. Experiment results are pending and will be added in a subsequent revision.</p>
+  <p><sup>‡</sup> The name "CubeLM" reflects the 3D cubic coordinate space used for spatial addressing. The broader project is SphereLM.</p>
+</div>
+
+</div><!-- .paper -->
+</body>
+</html>
