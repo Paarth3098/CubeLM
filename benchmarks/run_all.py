@@ -52,6 +52,8 @@ def main():
     parser.add_argument('--skip', type=str, nargs='+', default=[],
                         choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full', 'lean'],
                         help='Skip specific variants during training')
+    parser.add_argument('--resume', action='store_true',
+                        help='Resume training from latest checkpoint for each variant')
     args = parser.parse_args()
 
     scales = SCALE_CHOICES if args.scale == 'all' else [args.scale]
@@ -106,6 +108,8 @@ def main():
                 train_args.append('--activation-checkpointing')
             if args.skip:
                 train_args += ['--skip'] + args.skip
+            if args.resume:
+                train_args.append('--resume')
 
             old_argv = sys.argv
             sys.argv = ['train_ablation.py'] + train_args
