@@ -159,6 +159,7 @@ def train(
     amp_dtype=torch.bfloat16,
     scale: str = 'small',
     activation_checkpointing: bool = False,
+    resume_from: Optional[str] = None,
 ) -> TrainMetrics:
     """Train a BenchmarkLM and collect metrics."""
     model = model.to(device)
@@ -197,10 +198,47 @@ def train(
         total_params=model.param_count(),
     )
 
+    # ── Resume from checkpoint ──
+    start_step = 0
+    if resume_from is not None:
+        if os.path.isdir(resume_from):
+            # Find latest checkpoint in directory
+            ckpts = sorted(
+                [f for f in os.listdir(resume_from) if f.startswith('step_') and f.endswith('.pt')],
+                key=lambda f: int(f.split('_')[1].split('.')[0]),
+            )
+            if ckpts:
+                resume_from = os.path.join(resume_from, ckpts[-1])
+                print(f"  Found latest checkpoint: {resume_from}")
+            else:
+                print(f"  No checkpoints found in {resume_from}, starting fresh")
+                resume_from = None
+
+        if resume_from is not None:
+            print(f"  Resuming from {resume_from}")
+            ckpt = torch.load(resume_from, map_location=device, weights_only=False)
+            model.load_state_dict(ckpt['model'])
+            optimizer.load_state_dict(ckpt['optimizer'])
+            if 'scaler' in ckpt:
+                scaler.load_state_dict(ckpt['scaler'])
+            start_step = ckpt['step']
+            if 'metrics' in ckpt:
+                saved_metrics = ckpt['metrics']
+                metrics.steps = saved_metrics.get('steps', [])
+                metrics.lm_losses = saved_metrics.get('lm_losses', [])
+                metrics.topo_losses = saved_metrics.get('topo_losses', [])
+                metrics.type_entropies = saved_metrics.get('type_entropies', [])
+                metrics.eval_losses = saved_metrics.get('eval_losses', [])
+                metrics.eval_ppls = saved_metrics.get('eval_ppls', [])
+                metrics.eval_steps = saved_metrics.get('eval_steps', [])
+                metrics.coord_spreads = saved_metrics.get('coord_spreads', [])
+                metrics.step_coord_diffs = saved_metrics.get('step_coord_diffs', [])
+            print(f"  Resumed at step {start_step}, continuing to {total_steps}")
+
     start_time = time.time()
     data_iter = iter(train_loader)
     accumulated_loss = 0.0
-    global_step = 0
+    global_step = start_step
     micro_step = 0
 
     amp_status = f"{amp_dtype}" if use_amp else "off"
@@ -213,7 +251,7 @@ def train(
         print(f"  activation_checkpointing=enabled")
     print(f"{'='*70}\n")
 
-    pbar = tqdm(total=total_steps, desc=f"Training {variant}", unit="step",
+    pbar = tqdm(total=total_steps, initial=start_step, desc=f"Training {variant}", unit="step",
                 dynamic_ncols=True)
 
     while global_step < total_steps:
@@ -336,6 +374,8 @@ def train(
                     'step': global_step,
                     'model': model.state_dict(),
                     'optimizer': optimizer.state_dict(),
+                    'scaler': scaler.state_dict(),
+                    'metrics': asdict(metrics),
                 }, ckpt_path)
                 tqdm.write(f"  >>> Saved {ckpt_path}")
 

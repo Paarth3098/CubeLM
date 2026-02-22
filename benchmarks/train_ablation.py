@@ -70,6 +70,8 @@ def main():
                         help='Base directory for checkpoints')
     parser.add_argument('--device', type=str, default=None,
                         help='Device (auto-detected if not set)')
+    parser.add_argument('--resume', action='store_true',
+                        help='Resume from latest checkpoint for each variant')
     parser.add_argument('--seed', type=int, default=42)
     args = parser.parse_args()
 
@@ -207,6 +209,12 @@ def main():
             **model_hparams,
         )
 
+        resume_path = None
+        if args.resume:
+            variant_ckpt_dir = os.path.join(save_dir, name)
+            if os.path.isdir(variant_ckpt_dir):
+                resume_path = variant_ckpt_dir
+
         metrics = train(
             variant=name,
             model=model,
@@ -226,6 +234,7 @@ def main():
             amp_dtype=torch.bfloat16,
             scale=args.scale,
             activation_checkpointing=args.activation_checkpointing,
+            resume_from=resume_path,
         )
 
         results[name] = metrics
