@@ -1,0 +1,219 @@
+(.venv) PS E:\workspace\CubeLM> python .\benchmarks\run_all.py --scale max8gb --dataset slimpajama --amp --activation-checkpointing --skip vanilla baseline iterati
+
+🎮 GPU: NVIDIA GeForce RTX 3060 Ti (8.6 GB)
+
+══════════════════════════════════════════════════════════════════════
+  CubeLM v2 BENCHMARK SUITE
+  Mode: full | Device: cuda | Dataset: slimpajama
+  Scale: max8gb | AMP: on | Act-ckpt: on
+══════════════════════════════════════════════════════════════════════
+
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+  LAYER 1: Ablation Training [max8gb]
+
+Loading dataset: slimpajama
+[data] Streaming from cerebras/SlimPajama-627B (train)...
+[data] Failed to load cerebras/SlimPajama-627B: Dataset 'cerebras/SlimPajama-627B' doesn't exist on the Hub or cannot be accessed.
+[data] Streaming from monology/pile-uncopyrighted (train)...
+Resolving data files: 100%|██████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████████| 30/30 [00:00<00:00, 287938.49it/s]
+[data] Connected to monology/pile-uncopyrighted ✓
+[data] WikiText-2 validation: 242,643 tokens -> 473 chunks
+[data] Warning: clamped 8607 tokens to vocab_size=32000
+Skipping variants: vanilla, baseline, iterative, topo, types, full
+
+######################################################################
+  VARIANT: lean  |  SCALE: max8gb
+  iterative=True | topo=True | types=False
+  AMP: bfloat16
+  Activation checkpointing: enabled
+######################################################################
+
+======================================================================
+  Training: lean | scale=max8gb | 285.2M params | device=cuda
+  steps=50000 | batch=4 | grad_accum=8 | AMP=torch.bfloat16
+  activation_checkpointing=enabled
+======================================================================
+
+  step     0 | lm=10.4735 | topo=0.0000 | k=3.8 | lr=0.00e+00
+Training lean:   0%|                                                                                                                 Training lean:   0%|                                                 | 50/50000 [01:51<30:43:00,  2.21s/step, lm=9.0349 lr=3.60e-06] Training lean:   0%|                                          step    50 | lm=6.5023 | topo=0.0000 | k=3.0 | lr=3.75e-06
+  step   100 | lm=8.6289 | topo=0.0000 | k=4.0 | lr=7.50e-06
+  step   150 | lm=8.6809 | topo=0.0000 | k=4.0 | lr=1.12e-05
+  step   200 | lm=6.7940 | topo=0.0000 | k=4.0 | lr=1.50e-05
+  step   250 | lm=7.4699 | topo=0.0000 | k=4.0 | lr=1.87e-05
+  step   300 | lm=6.7425 | topo=0.0000 | k=4.0 | lr=2.25e-05
+  step   350 | lm=6.2396 | topo=0.0000 | k=3.8 | lr=2.62e-05
+  step   400 | lm=6.5440 | topo=0.0000 | k=3.5 | lr=3.00e-05
+  step   450 | lm=6.7266 | topo=0.0000 | k=4.0 | lr=3.37e-05
+  step   500 | lm=5.7201 | topo=0.0000 | k=3.5 | lr=3.75e-05
+  step   550 | lm=6.0841 | topo=0.0001 | k=4.0 | lr=4.12e-05
+  step   600 | lm=6.3351 | topo=0.0002 | k=3.5 | lr=4.50e-05
+  step   650 | lm=5.9913 | topo=0.0002 | k=4.0 | lr=4.87e-05
+  step   700 | lm=5.6763 | topo=0.0003 | k=3.0 | lr=5.25e-05
+  step   750 | lm=4.4314 | topo=0.0005 | k=4.0 | lr=5.62e-05
+  step   800 | lm=5.9614 | topo=0.0003 | k=4.0 | lr=6.00e-05
+  step   850 | lm=6.5449 | topo=0.0006 | k=4.0 | lr=6.38e-05
+  step   900 | lm=8.2617 | topo=0.0007 | k=3.8 | lr=6.75e-05
+  step   950 | lm=6.0098 | topo=0.0008 | k=4.0 | lr=7.12e-05
+  >>> EVAL step 1000: loss=7.6543 ppl=2109.67
+  step  1000 | lm=5.9234 | topo=0.0009 | k=3.0 | lr=7.50e-05
+  step  1050 | lm=6.6426 | topo=0.0010 | k=3.0 | lr=7.87e-05
+  step  1100 | lm=3.7811 | topo=0.0013 | k=3.0 | lr=8.25e-05
+  step  1150 | lm=5.8516 | topo=0.0011 | k=3.5 | lr=8.62e-05
+  step  1200 | lm=6.3735 | topo=0.0008 | k=3.0 | lr=9.00e-05
+  step  1250 | lm=6.9468 | topo=0.0018 | k=3.0 | lr=9.37e-05
+  step  1300 | lm=6.2707 | topo=0.0020 | k=4.0 | lr=9.75e-05
+  step  1350 | lm=5.6924 | topo=0.0015 | k=4.0 | lr=1.01e-04
+  step  1400 | lm=6.8943 | topo=0.0012 | k=3.0 | lr=1.05e-04
+  step  1450 | lm=5.7229 | topo=0.0020 | k=3.0 | lr=1.09e-04
+  step  1500 | lm=5.6310 | topo=0.0018 | k=3.0 | lr=1.12e-04
+  step  1550 | lm=5.6653 | topo=0.0026 | k=3.0 | lr=1.16e-04
+  step  1600 | lm=6.1695 | topo=0.0021 | k=3.0 | lr=1.20e-04
+  step  1650 | lm=6.2327 | topo=0.0025 | k=4.0 | lr=1.24e-04
+  step  1700 | lm=4.5955 | topo=0.0026 | k=4.0 | lr=1.28e-04
+  step  1750 | lm=0.4449 | topo=0.0023 | k=4.0 | lr=1.31e-04
+  step  1800 | lm=5.4194 | topo=0.0021 | k=3.5 | lr=1.35e-04
+  step  1850 | lm=5.2072 | topo=0.0021 | k=3.2 | lr=1.39e-04
+  step  1900 | lm=5.1514 | topo=0.0004 | k=3.2 | lr=1.42e-04
+  step  1950 | lm=4.5959 | topo=0.0032 | k=3.0 | lr=1.46e-04
+  >>> EVAL step 2000: loss=7.4799 ppl=1772.00
+  step  2000 | lm=5.7715 | topo=0.0004 | k=3.0 | lr=1.50e-04
+  step  2050 | lm=5.4366 | topo=0.0026 | k=4.0 | lr=1.50e-04
+  step  2100 | lm=3.9324 | topo=0.0036 | k=2.8 | lr=1.50e-04
+  step  2150 | lm=6.2062 | topo=0.0025 | k=3.0 | lr=1.50e-04
+  step  2200 | lm=4.1188 | topo=0.0037 | k=4.0 | lr=1.50e-04
+  step  2250 | lm=3.8426 | topo=0.0035 | k=3.0 | lr=1.50e-04
+  step  2300 | lm=2.4542 | topo=0.0043 | k=3.8 | lr=1.50e-04
+  step  2350 | lm=4.9911 | topo=0.0031 | k=4.0 | lr=1.50e-04
+  step  2400 | lm=5.9826 | topo=0.0046 | k=3.8 | lr=1.50e-04
+  step  2450 | lm=5.4147 | topo=0.0041 | k=4.0 | lr=1.50e-04
+  step  2500 | lm=5.9899 | topo=0.0035 | k=4.0 | lr=1.50e-04
+  step  2550 | lm=5.9700 | topo=0.0034 | k=4.0 | lr=1.50e-04
+  step  2600 | lm=4.0203 | topo=0.0039 | k=4.0 | lr=1.50e-04
+  step  2650 | lm=5.4735 | topo=0.0039 | k=4.0 | lr=1.50e-04
+  step  2700 | lm=4.7103 | topo=0.0036 | k=4.0 | lr=1.50e-04
+  step  2750 | lm=5.5576 | topo=0.0035 | k=4.0 | lr=1.50e-04
+  step  2800 | lm=5.6338 | topo=0.0038 | k=4.0 | lr=1.50e-04
+  step  2850 | lm=5.4450 | topo=0.0036 | k=4.0 | lr=1.50e-04
+  step  2900 | lm=5.7583 | topo=0.0035 | k=4.0 | lr=1.50e-04
+  step  2950 | lm=5.1262 | topo=0.0000 | k=4.0 | lr=1.50e-04
+  >>> EVAL step 3000: loss=7.1694 ppl=1299.10
+  step  3000 | lm=2.4342 | topo=0.0000 | k=5.0 | lr=1.50e-04
+  step  3050 | lm=5.5083 | topo=0.0000 | k=5.0 | lr=1.50e-04
+  step  3100 | lm=5.0592 | topo=0.0000 | k=5.8 | lr=1.50e-04
+  step  3150 | lm=4.7308 | topo=0.0000 | k=5.8 | lr=1.50e-04
+  step  3200 | lm=3.7925 | topo=0.0004 | k=5.0 | lr=1.50e-04
+  step  3250 | lm=4.2756 | topo=0.0000 | k=5.0 | lr=1.50e-04
+  step  3300 | lm=4.7811 | topo=0.0006 | k=5.0 | lr=1.50e-04
+  step  3350 | lm=5.0628 | topo=0.0000 | k=5.2 | lr=1.50e-04
+  step  3400 | lm=5.0752 | topo=0.0000 | k=5.2 | lr=1.50e-04
+  step  3450 | lm=5.3870 | topo=0.0000 | k=6.0 | lr=1.50e-04
+  step  3500 | lm=5.1008 | topo=0.0000 | k=5.5 | lr=1.50e-04
+  step  3550 | lm=4.4806 | topo=0.0000 | k=5.0 | lr=1.50e-04
+  step  3600 | lm=5.5191 | topo=0.0000 | k=5.2 | lr=1.50e-04
+  step  3650 | lm=4.4189 | topo=0.0000 | k=5.0 | lr=1.50e-04
+  step  3700 | lm=5.4167 | topo=0.0000 | k=5.2 | lr=1.50e-04
+  step  3750 | lm=4.7859 | topo=0.0000 | k=5.0 | lr=1.50e-04
+  step  3800 | lm=5.0089 | topo=0.0004 | k=5.0 | lr=1.49e-04
+  step  3850 | lm=5.6492 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  3900 | lm=4.1962 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  3950 | lm=5.0300 | topo=0.0001 | k=5.0 | lr=1.49e-04
+  >>> EVAL step 4000: loss=6.8838 ppl=976.36
+  step  4000 | lm=5.1668 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4050 | lm=4.6880 | topo=0.0001 | k=5.0 | lr=1.49e-04
+  step  4100 | lm=5.2611 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4150 | lm=4.6841 | topo=0.0000 | k=4.8 | lr=1.49e-04
+  step  4200 | lm=4.9716 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4250 | lm=4.9143 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4300 | lm=5.3914 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4350 | lm=0.0201 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4400 | lm=5.2625 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4450 | lm=5.3039 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4500 | lm=5.0375 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4550 | lm=4.3511 | topo=0.0000 | k=4.8 | lr=1.49e-04
+  step  4600 | lm=4.8739 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4650 | lm=4.0779 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4700 | lm=5.5017 | topo=0.0001 | k=5.0 | lr=1.49e-04
+  step  4750 | lm=4.7959 | topo=0.0000 | k=4.2 | lr=1.49e-04
+  step  4800 | lm=5.1068 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4850 | lm=5.1288 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4900 | lm=4.3142 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  4950 | lm=4.9699 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  >>> EVAL step 5000: loss=6.8167 ppl=912.97
+  step  5000 | lm=4.4251 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  5050 | lm=5.2193 | topo=0.0000 | k=5.0 | lr=1.49e-04
+  step  5100 | lm=4.1534 | topo=0.0000 | k=4.5 | lr=1.48e-04
+  step  5150 | lm=5.2655 | topo=0.0000 | k=5.0 | lr=1.48e-04
+  step  5200 | lm=3.1744 | topo=0.0000 | k=5.0 | lr=1.48e-04
+  step  5250 | lm=2.0061 | topo=0.0000 | k=5.0 | lr=1.48e-04
+  step  5300 | lm=5.1590 | topo=0.0000 | k=5.0 | lr=1.48e-04
+  step  5350 | lm=4.1069 | topo=0.0000 | k=5.0 | lr=1.48e-04
+  step  5400 | lm=5.1387 | topo=0.0000 | k=5.0 | lr=1.48e-04
+  step  5450 | lm=4.6962 | topo=0.0004 | k=4.2 | lr=1.48e-04
+  step  5500 | lm=4.5749 | topo=0.0006 | k=5.0 | lr=1.48e-04
+  step  5550 | lm=4.1130 | topo=0.0000 | k=5.0 | lr=1.48e-04
+  step  5600 | lm=4.5428 | topo=0.0000 | k=4.8 | lr=1.48e-04
+  step  5650 | lm=3.9311 | topo=0.0000 | k=5.0 | lr=1.48e-04
+  step  5700 | lm=5.0658 | topo=0.0002 | k=4.8 | lr=1.48e-04
+  step  5750 | lm=4.3791 | topo=0.0001 | k=5.0 | lr=1.48e-04
+  step  5800 | lm=5.0090 | topo=0.0000 | k=5.0 | lr=1.48e-04
+  step  5850 | lm=5.1914 | topo=0.0000 | k=5.0 | lr=1.48e-04
+  step  5900 | lm=5.2744 | topo=0.0000 | k=5.0 | lr=1.48e-04
+  step  5950 | lm=3.5776 | topo=0.0003 | k=4.5 | lr=1.48e-04
+  >>> EVAL step 6000: loss=6.7060 ppl=817.31
+  step  6000 | lm=4.2874 | topo=0.0000 | k=4.0 | lr=1.47e-04
+  step  6050 | lm=4.8135 | topo=0.0014 | k=4.8 | lr=1.47e-04
+  step  6100 | lm=4.6228 | topo=0.0000 | k=5.0 | lr=1.47e-04
+  step  6150 | lm=4.2306 | topo=0.0000 | k=5.0 | lr=1.47e-04
+  step  6200 | lm=4.1876 | topo=0.0002 | k=3.8 | lr=1.47e-04
+  step  6250 | lm=4.1331 | topo=0.0000 | k=4.0 | lr=1.47e-04
+  step  6300 | lm=4.1143 | topo=0.0000 | k=5.0 | lr=1.47e-04
+  step  6350 | lm=4.0969 | topo=0.0000 | k=5.0 | lr=1.47e-04
+  step  6400 | lm=4.1095 | topo=0.0000 | k=5.0 | lr=1.47e-04
+  step  6450 | lm=3.3418 | topo=0.0000 | k=5.0 | lr=1.47e-04
+  step  6500 | lm=4.5414 | topo=0.0000 | k=4.8 | lr=1.47e-04
+  step  6550 | lm=4.9509 | topo=0.0002 | k=4.8 | lr=1.47e-04
+  step  6600 | lm=4.5306 | topo=0.0007 | k=4.8 | lr=1.47e-04
+  step  6650 | lm=4.7756 | topo=0.0000 | k=4.5 | lr=1.47e-04
+  step  6700 | lm=3.1352 | topo=0.0000 | k=5.0 | lr=1.46e-04
+  step  6750 | lm=4.2872 | topo=0.0003 | k=4.0 | lr=1.46e-04
+  step  6800 | lm=4.5667 | topo=0.0000 | k=4.8 | lr=1.46e-04
+  step  6850 | lm=4.6784 | topo=0.0001 | k=4.8 | lr=1.46e-04
+  step  6900 | lm=4.2022 | topo=0.0000 | k=5.0 | lr=1.46e-04
+  step  6950 | lm=2.2325 | topo=0.0002 | k=4.5 | lr=1.46e-04
+  >>> EVAL step 7000: loss=6.5370 ppl=690.18
+  step  7000 | lm=3.0016 | topo=0.0000 | k=5.0 | lr=1.46e-04
+  step  7050 | lm=2.3785 | topo=0.0002 | k=4.2 | lr=1.46e-04
+  step  7100 | lm=4.0838 | topo=0.0000 | k=4.2 | lr=1.46e-04
+  step  7150 | lm=3.6854 | topo=0.0000 | k=5.0 | lr=1.46e-04
+  step  7200 | lm=4.0772 | topo=0.0001 | k=4.0 | lr=1.46e-04
+  step  7250 | lm=4.3005 | topo=0.0008 | k=4.0 | lr=1.46e-04
+  step  7300 | lm=4.0072 | topo=0.0001 | k=4.2 | lr=1.46e-04
+  step  7350 | lm=3.5098 | topo=0.0000 | k=4.0 | lr=1.45e-04
+  step  7450 | lm=4.7202 | topo=0.0000 | k=4.0 | lr=1.45e-04
+  step  7500 | lm=4.1838 | topo=0.0001 | k=4.2 | lr=1.45e-04
+  step  7550 | lm=4.0823 | topo=0.0000 | k=5.0 | lr=1.45e-04
+  step  7600 | lm=3.6616 | topo=0.0000 | k=4.8 | lr=1.45e-04
+  step  7650 | lm=5.5920 | topo=0.0000 | k=4.5 | lr=1.45e-04
+  step  7700 | lm=4.7214 | topo=0.0000 | k=5.0 | lr=1.45e-04
+  step  7750 | lm=5.1442 | topo=0.0000 | k=4.8 | lr=1.45e-04
+  step  7800 | lm=3.6363 | topo=0.0000 | k=5.0 | lr=1.45e-04
+  step  7850 | lm=4.2544 | topo=0.0000 | k=5.0 | lr=1.45e-04
+  step  7900 | lm=4.4308 | topo=0.0000 | k=4.0 | lr=1.44e-04
+  step  7950 | lm=3.8631 | topo=0.0000 | k=4.5 | lr=1.44e-04
+  >>> EVAL step 8000: loss=6.3318 ppl=562.18
+  step  8000 | lm=4.3086 | topo=0.0000 | k=4.8 | lr=1.44e-04
+  step  8050 | lm=4.8731 | topo=0.0000 | k=4.0 | lr=1.44e-04
+  step  8100 | lm=4.4513 | topo=0.0000 | k=4.5 | lr=1.44e-04
+  step  8150 | lm=3.9468 | topo=0.0000 | k=4.0 | lr=1.44e-04
+  step  8200 | lm=4.0599 | topo=0.0000 | k=4.8 | lr=1.44e-04
+  step  8250 | lm=4.5541 | topo=0.0000 | k=4.0 | lr=1.44e-04
+  step  8300 | lm=4.3064 | topo=0.0001 | k=4.2 | lr=1.44e-04
+Training lean:  17%|██████████████████                                                                                          | 8344/50000 [5:18:00<26:57:05,  2.33s/step, lm=3.7085 lr=1.4Training lean:  17%|███████████████▏                                                                           | 8345/50000 [5:18:02<26:533s/step, lm=3.7085 lr=1.4Training lean:  12:56,  2.32s/step, lm=3.7085 lr=1.44e-04 ppl=562.2]   step  8350 | lm=2.9886 | topo=0.0000 | k=5.0 | lr=1.44e-04                                                   l=562.2]   step  8350 | lm=2.9886 | topo=0.
+  step  8400 | lm=3.2947 | topo=0.0038 | k=3.5 | lr=1.44e-04
+  step  8450 | lm=4.0537 | topo=0.0000 | k=1.0 | lr=1.43e-04
+  step  8500 | lm=4.8682 | topo=0.0000 | k=1.0 | lr=1.43e-04
+  step  8550 | lm=4.1445 | topo=0.0000 | k=1.0 | lr=1.43e-04
+Training lean:  17%|██████████████████▌                                                                                         | 8593/50000 [5:27:21<26:15:15,  2.Training lean:  17%|███████████▏                                                     | 8594/50000 [5:27:23<26:41:17,  2.32s/step, lm=3.8767 lr=1.43e-04 ppl=562.2] 28s/step, lm=3.8767 lr=1.43e-04 ppl=562.2] 
+  step  8600 | lm=3.8612 | topo=0.0000 | k=1.5 | lr=1.43e-04
+Training lean:  17%|███████████▏                                                     | 8629/50000 [5:28:44<26:25:39,  2.30s/step, lm=4.6665 lr=1.43e-04 ppl=562.2]
