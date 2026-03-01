@@ -92,9 +92,14 @@ def _get_alternating_phase(step: int, block_size: int = 50) -> str:
 ```
 
 When phase = 'transformer':
-- Freeze: cube_v3 (grid + coord_net + project)
-- Train: everything else (embed, early, late, ln_f, head)
+- Freeze: cube_v3 (grid + coord_net + project) EXCEPT gate_proj
+- Train: everything else (embed, early, late, ln_f, head) + gate_proj
 
 When phase = 'cube':
 - Freeze: everything else
-- Train: cube_v3 (grid + coord_net + project)
+- Train: cube_v3 (grid + coord_net + project + gate_proj)
+
+The gate_proj is ALWAYS trainable — it's the bridge between the two
+components. During T blocks the transformer can learn to close/open
+the gate (reject garbage grid output). During C blocks the cube can
+adjust its signal strength.

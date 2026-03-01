@@ -132,8 +132,12 @@ def _apply_alternating_phase(
 ) -> None:
     """Freeze / unfreeze for alternating block training.
 
-    'transformer': Train embed + early + late + ln_f + head. Freeze cube_v3.
-    'cube':        Train cube_v3 (grid + coord_net + project). Freeze rest.
+    'transformer': Train embed + early + late + ln_f + head + gate_proj.
+    'cube':        Train cube_v3 (grid + coord_net + project + gate_proj).
+
+    gate_proj is ALWAYS trainable — it's the bridge between the two
+    components.  During T blocks the transformer can learn to close/open
+    the gate.  During C blocks the cube can adjust its signal strength.
     """
     def _freeze(module: nn.Module):
         for p in module.parameters():
@@ -146,6 +150,8 @@ def _apply_alternating_phase(
     if phase == 'transformer':
         _unfreeze(model)
         _freeze(model.cube_v3)
+        # Gate is the bridge — always trainable
+        _unfreeze(model.cube_v3.gate_proj)
     elif phase == 'cube':
         _freeze(model)
         _unfreeze(model.cube_v3)
