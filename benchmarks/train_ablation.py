@@ -48,10 +48,10 @@ from cubelm.v3 import CubeLMv3Config
 def main():
     parser = argparse.ArgumentParser(description='CubeLM v2 Ablation Study')
     parser.add_argument('--variant', type=str, default=None,
-                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full', 'lean', 'v3'],
+                        choices=['vanilla', 'vanilla_v3', 'baseline', 'iterative', 'topo', 'types', 'full', 'lean', 'v3'],
                         help='Train a specific variant (default: all)')
     parser.add_argument('--skip', type=str, nargs='+', default=[],
-                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full', 'lean', 'v3'],
+                        choices=['vanilla', 'vanilla_v3', 'baseline', 'iterative', 'topo', 'types', 'full', 'lean', 'v3'],
                         help='Skip specific variants (e.g. --skip vanilla baseline)')
     parser.add_argument('--dataset', type=str, default='wikitext-2',
                         choices=['wikitext-2', 'wikitext-103', 'random', 'slimpajama'],

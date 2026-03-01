@@ -249,6 +249,16 @@ MODEL_HPARAMS_V3_MAX8GB = dict(
     dropout=0.1,
 )
 
+# Vanilla param-matched to v3: 7+6=13 layers ≈ 233.5M (vs v3's 238.3M, Δ=4.8M)
+VANILLA_V3_HPARAMS_MAX8GB = dict(
+    vocab_size=32000,
+    d_model=1024,
+    n_heads=16,
+    n_early=7,
+    n_late=6,
+    dropout=0.1,
+)
+
 # ─────────────────────────────────────────────────────────
 # Scale registry
 # ─────────────────────────────────────────────────────────
@@ -279,6 +289,7 @@ SCALES = {
         'train_hparams': TRAIN_HPARAMS_MAX8GB,
         'cube_v3': _CUBE_V3_MAX8GB,
         'v3_hparams': MODEL_HPARAMS_V3_MAX8GB,
+        'vanilla_v3_hparams': VANILLA_V3_HPARAMS_MAX8GB,
     },
 }
 
@@ -361,6 +372,7 @@ def get_ablation_configs(scale: str = 'small'):
     # v3 only available where defined
     if 'cube_v3' in SCALES[scale]:
         configs['v3'] = SCALES[scale]['cube_v3']
+        configs['vanilla_v3'] = None  # param-matched vanilla for v3 comparison
 
     return configs
 
@@ -374,8 +386,9 @@ def get_model_hparams(variant: str, scale: str = 'small') -> dict:
     """
     _validate_scale(scale)
     s = SCALES[scale]
-    if variant == 'vanilla':
-        return s['vanilla_hparams']
+    if variant == 'vanilla' or variant == 'vanilla_v3':
+        key = 'vanilla_v3_hparams' if variant == 'vanilla_v3' else 'vanilla_hparams'
+        return s.get(key, s['vanilla_hparams'])
     if variant == 'v3' and 'v3_hparams' in s:
         return s['v3_hparams']
     return s['model_hparams']
