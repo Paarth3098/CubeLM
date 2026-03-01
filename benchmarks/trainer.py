@@ -320,8 +320,6 @@ def train(
         total_params=model.param_count(),
     )
 
-    # ── v3 phased training ──
-    current_phase = 0  # sentinel; set on first iteration
     is_v3 = model.has_cube_v3
 
     # ── Resume from checkpoint ──
@@ -377,11 +375,6 @@ def train(
     ]
     if activation_checkpointing:
         header_lines.append(f"  activation_checkpointing=enabled")
-    if is_v3:
-        header_lines.append(
-            f"  v3 phases: grid-only<{V3_PHASE1_END} | "
-            f"+late<{V3_PHASE2_END} | full>={V3_PHASE2_END}"
-        )
     header_lines.append(f"{'='*70}\n")
     header = '\n'.join(header_lines)
     print(header)
@@ -391,17 +384,6 @@ def train(
                 dynamic_ncols=True)
 
     while global_step < total_steps:
-        # ── v3 phase transitions ──
-        if is_v3:
-            new_phase = _get_v3_phase(global_step)
-            if new_phase != current_phase:
-                current_phase = new_phase
-                _apply_v3_phase(current_phase, model, logger)
-                phase_msg = f"  --- PHASE {current_phase} at step {global_step} ---"
-                tqdm.write(phase_msg)
-                logger.info(phase_msg.strip())
-                metrics.phases.append(global_step)
-
         # Get next batch (loop over dataset)
         try:
             batch = next(data_iter)
@@ -508,7 +490,6 @@ def train(
                 elif is_v3:
                     grid_gnorm = metrics.grid_grad_norms[-1] if metrics.grid_grad_norms else 0.0
                     coord_spread = metrics.coord_spreads[-1] if metrics.coord_spreads else 0.0
-                    parts.append(f"ph={current_phase}")
                     parts.append(f"grid_gn={grid_gnorm:.4f}")
                     parts.append(f"c_spread={coord_spread:.4f}")
                 else:
