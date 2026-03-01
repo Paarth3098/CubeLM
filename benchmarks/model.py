@@ -11,6 +11,7 @@ from torch.utils.checkpoint import checkpoint as ckpt_fn
 from typing import List, Optional
 
 from cubelm import CubeLMv2Config, CubeLMv2Module, CubeResult
+from cubelm.v3 import CubeLMv3Config, CubeLMv3Module
 
 
 class TransformerBlock(nn.Module):
@@ -105,6 +106,7 @@ class BenchmarkLM(nn.Module):
         n_early: int,
         n_late: int,
         cube_config: CubeLMv2Config = None,
+        cube_v3_config: CubeLMv3Config = None,
         dropout: float = 0.0,
         activation_checkpointing: bool = False,
     ):
@@ -113,6 +115,7 @@ class BenchmarkLM(nn.Module):
         self.d_model = d_model
         self.vocab_size = vocab_size
         self.has_cube = cube_config is not None
+        self.has_cube_v3 = cube_v3_config is not None
         self.embed = nn.Embedding(vocab_size, d_model)
         self.pos_embed = nn.Embedding(4096, d_model)  # max seq len
         self.early = nn.ModuleList(
@@ -122,6 +125,7 @@ class BenchmarkLM(nn.Module):
             [TransformerBlock(d_model, n_heads, dropout) for _ in range(n_late)]
         )
         self.cube = CubeLMv2Module(cube_config) if self.has_cube else None
+        self.cube_v3 = CubeLMv3Module(cube_v3_config) if self.has_cube_v3 else None
         self.seq_pool = SequencePooling(d_model, dropout) if self.has_cube else None
         self.head = nn.Linear(d_model, vocab_size, bias=False)
         self.ln_f = nn.LayerNorm(d_model)
@@ -246,6 +250,11 @@ class BenchmarkLM(nn.Module):
             else:
                 x = block(x, attn_mask=causal_mask)
 
+        # ── CubeLM v3: chunked retrieval (additive, no special tokens) ──
+        v3_coords = None
+        if self.has_cube_v3:
+            x, v3_coords = self.cube_v3(x)
+
         if self.has_cube:
             n_seg = self.cube.config.n_causal_segments
             seg_size = S // n_seg
@@ -296,7 +305,7 @@ class BenchmarkLM(nn.Module):
             x = x[:, total_cube:, :]  # strip cube tokens
 
         logits = self.head(self.ln_f(x))
-        return logits, cube_result
+        return logits, cube_result, v3_coords
 
     def param_count(self) -> int:
         return sum(p.numel() for p in self.parameters())
@@ -331,4 +340,4 @@ class BenchmarkLM(nn.Module):
 
     @property
     def is_vanilla(self) -> bool:
-        return not self.has_cube
+        return not self.has_cube and not self.has_cube_v3

@@ -42,15 +42,16 @@ from benchmarks.configs import (
 from benchmarks.model import BenchmarkLM
 from benchmarks.data import load_wikitext, load_random, load_pile_streaming
 from benchmarks.trainer import train
+from cubelm.v3 import CubeLMv3Config
 
 
 def main():
     parser = argparse.ArgumentParser(description='CubeLM v2 Ablation Study')
     parser.add_argument('--variant', type=str, default=None,
-                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full', 'lean'],
+                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full', 'lean', 'v3'],
                         help='Train a specific variant (default: all)')
     parser.add_argument('--skip', type=str, nargs='+', default=[],
-                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full', 'lean'],
+                        choices=['vanilla', 'baseline', 'iterative', 'topo', 'types', 'full', 'lean', 'v3'],
                         help='Skip specific variants (e.g. --skip vanilla baseline)')
     parser.add_argument('--dataset', type=str, default='wikitext-2',
                         choices=['wikitext-2', 'wikitext-103', 'random', 'slimpajama'],
@@ -190,6 +191,10 @@ def main():
         print(f"  VARIANT: {name}  |  SCALE: {args.scale}")
         if cube_config is None:
             print(f"  VANILLA transformer (no CubeLM)")
+        elif is_v3:
+            print(f"  CubeLM v3 (chunked retrieval)")
+            print(f"  chunk_size={cube_config.chunk_size} | n_lookups={cube_config.n_lookups}")
+            print(f"  grid: {cube_config.n_levels} levels, 2^{cube_config.log2_hashmap_size} entries, d_feat={cube_config.d_feature}")
         else:
             print(f"  iterative={cube_config.use_iterative_retrieval} | "
                   f"topo={cube_config.use_topological_loss} | "
@@ -203,8 +208,12 @@ def main():
         torch.manual_seed(args.seed)  # same init for all variants
 
         model_hparams = get_model_hparams(name, scale=args.scale)
+
+        # v3 uses cube_v3_config instead of cube_config
+        is_v3 = isinstance(cube_config, CubeLMv3Config)
         model = BenchmarkLM(
-            cube_config=cube_config,
+            cube_config=None if is_v3 else cube_config,
+            cube_v3_config=cube_config if is_v3 else None,
             activation_checkpointing=args.activation_checkpointing,
             **model_hparams,
         )
@@ -218,7 +227,7 @@ def main():
         metrics = train(
             variant=name,
             model=model,
-            cube_config=cube_config,
+            cube_config=None if is_v3 else cube_config,
             train_loader=train_loader,
             eval_loader=eval_loader,
             device=device,

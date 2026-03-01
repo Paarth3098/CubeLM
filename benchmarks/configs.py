@@ -14,6 +14,7 @@ Scales:
 from dataclasses import replace
 
 from cubelm import CubeLMv2Config
+from cubelm.v3 import CubeLMv3Config
 
 # ─────────────────────────────────────────────────────────
 # SMALL scale (~22M params) — original configs
@@ -224,6 +225,31 @@ VANILLA_HPARAMS_MAX8GB = dict(
 )
 
 # ─────────────────────────────────────────────────────────
+# MAX8GB CubeLM v3 — chunked retrieval (no modulation)
+# ─────────────────────────────────────────────────────────
+
+_CUBE_V3_MAX8GB = CubeLMv3Config(
+    d_model=1024,
+    n_levels=8,
+    base_resolution=4,
+    max_resolution=128,
+    log2_hashmap_size=18,
+    d_feature=8,
+    chunk_size=64,
+    n_lookups=1,
+)
+
+# v3 uses the same transformer as v2 CubeLM variants (6+6 layers)
+MODEL_HPARAMS_V3_MAX8GB = dict(
+    vocab_size=32000,
+    d_model=1024,
+    n_heads=16,
+    n_early=6,
+    n_late=6,
+    dropout=0.1,
+)
+
+# ─────────────────────────────────────────────────────────
 # Scale registry
 # ─────────────────────────────────────────────────────────
 
@@ -251,6 +277,8 @@ SCALES = {
         'model_hparams': MODEL_HPARAMS_MAX8GB,
         'vanilla_hparams': VANILLA_HPARAMS_MAX8GB,
         'train_hparams': TRAIN_HPARAMS_MAX8GB,
+        'cube_v3': _CUBE_V3_MAX8GB,
+        'v3_hparams': MODEL_HPARAMS_V3_MAX8GB,
     },
 }
 
@@ -274,14 +302,15 @@ def get_scale_configs(scale: str = 'small'):
 # ── 6 Ablation Variants ──
 
 def get_ablation_configs(scale: str = 'small'):
-    """Return dict of variant_name -> CubeLMv2Config (None for vanilla).
+    """Return dict of variant_name -> config (CubeLMv2Config, CubeLMv3Config, or None).
 
     Uses the appropriate cube base config for the given scale.
+    v3 is only available at scales that define a 'cube_v3' key.
     """
     _validate_scale(scale)
     cube_base = SCALES[scale]['cube_base']
 
-    return {
+    configs = {
         # Vanilla: pure transformer, NO cube, extra layers to match params
         'vanilla': None,
 
@@ -329,15 +358,24 @@ def get_ablation_configs(scale: str = 'small'):
         ),
     }
 
+    # v3 only available where defined
+    if 'cube_v3' in SCALES[scale]:
+        configs['v3'] = SCALES[scale]['cube_v3']
+
+    return configs
+
 
 def get_model_hparams(variant: str, scale: str = 'small') -> dict:
     """Return model hparams for a variant at a given scale.
 
     Vanilla gets extra layers to match the param count of CubeLM variants.
-    All CubeLM variants share the same transformer config for their scale.
+    v3 may have its own hparams at scales that define them.
+    All other CubeLM variants share the same transformer config for their scale.
     """
     _validate_scale(scale)
     s = SCALES[scale]
     if variant == 'vanilla':
         return s['vanilla_hparams']
+    if variant == 'v3' and 'v3_hparams' in s:
+        return s['v3_hparams']
     return s['model_hparams']

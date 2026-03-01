@@ -77,7 +77,7 @@ def benchmark_training_throughput(
 
     # Warmup
     for _ in range(n_warmup):
-        logits, _ = model(ids)
+        logits, _, _ = model(ids)
         loss = logits.sum()
         loss.backward()
         optimizer.step()

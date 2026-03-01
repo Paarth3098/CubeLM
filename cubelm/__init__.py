@@ -27,6 +27,7 @@ Usage:
 from .config import CubeLMv2Config
 from .module import CubeLMv2Module, CubeResult
 from .losses import TopologicalLoss, TypeSpecializationLoss
+from .v3 import CubeLMv3Config, CubeLMv3Module
 
 # ── For direct submodule access ──
 from .hash_grid import HashLevel, MultiResHashGrid
@@ -41,6 +42,9 @@ __all__ = [
     'CubeLMv2Config',
     'CubeLMv2Module',
     'CubeResult',
+    # v3
+    'CubeLMv3Config',
+    'CubeLMv3Module',
     # Losses
     'TopologicalLoss',
     'TypeSpecializationLoss',

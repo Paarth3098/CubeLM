@@ -47,7 +47,7 @@ def compute_perplexity(
         if max_batches > 0 and n_batches >= max_batches:
             break
         ids = batch['input_ids'].to(device)
-        logits, _ = model(ids)
+        logits, _, _ = model(ids)
 
         loss = F.cross_entropy(
             logits[:, :-1].reshape(-1, model.vocab_size),

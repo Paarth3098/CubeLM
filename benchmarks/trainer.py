@@ -45,6 +45,7 @@ class TrainMetrics:
     eval_steps: List[int] = field(default_factory=list)
     coord_spreads: List[float] = field(default_factory=list)
     step_coord_diffs: List[float] = field(default_factory=list)
+    grid_grad_norms: List[float] = field(default_factory=list)
     total_time_s: float = 0.0
     total_params: int = 0
 
@@ -124,7 +125,7 @@ def evaluate(
             break
         ids = batch['input_ids'].to(device)
         with torch.amp.autocast('cuda', enabled=use_amp, dtype=amp_dtype):
-            logits, _ = model(ids)
+            logits, _, _ = model(ids)
             loss = F.cross_entropy(
                 logits[:, :-1].reshape(-1, model.vocab_size),
                 ids[:, 1:].reshape(-1),
@@ -175,6 +176,16 @@ def train(
             {'params': [
                 p for n, p in model.named_parameters()
                 if 'cube' not in n
+            ], 'lr': lr, 'weight_decay': 0.1},
+        ])
+    elif model.has_cube_v3:
+        optimizer = torch.optim.AdamW([
+            {'params': list(model.cube_v3.grid_params()), 'lr': lr * 0.3,
+             'weight_decay': 0.0},
+            {'params': list(model.cube_v3.non_grid_params()), 'lr': lr},
+            {'params': [
+                p for n, p in model.named_parameters()
+                if 'cube_v3' not in n
             ], 'lr': lr, 'weight_decay': 0.1},
         ])
     else:
@@ -266,7 +277,7 @@ def train(
 
         # Forward (with optional AMP autocast)
         with torch.amp.autocast('cuda', enabled=use_amp, dtype=amp_dtype):
-            logits, cube_result = model(ids)
+            logits, cube_result, v3_coords = model(ids)
             lm_loss = F.cross_entropy(
                 logits[:, :-1].reshape(-1, model.vocab_size),
                 ids[:, 1:].reshape(-1),
@@ -323,6 +334,19 @@ def train(
                 if cube_result is not None else 0.0
             )
 
+            # v3 coord spread (from chunked retrieval)
+            if v3_coords is not None and len(v3_coords) > 0:
+                all_c = torch.cat(v3_coords, dim=1)  # (B, n_chunks * n_lookups, 3)
+                metrics.coord_spreads[-1] = all_c.std(dim=1).mean().item()
+
+            # v3 grid gradient norms
+            if model.has_cube_v3:
+                gnorm = sum(
+                    p.grad.norm().item() for p in model.cube_v3.grid_params()
+                    if p.grad is not None
+                )
+                metrics.grid_grad_norms.append(gnorm)
+
             # Step coord divergence
             K = cube_config.K_per_step if cube_config else 0
             n_steps = cube_config.n_retrieval_steps if cube_config else 0
@@ -342,8 +366,19 @@ def train(
                     parts.append(f"topo={topo_val:.4f}")
                 if cube_config is not None and cube_config.use_memory_types:
                     parts.append(f"ent={ent_val:.3f}")
-                parts.append(f"k={cube_result.k_values.float().mean():.1f}"
-                             if cube_result is not None else "k=N/A")
+                if cube_result is not None:
+                    parts.append(f"k={cube_result.k_values.float().mean():.1f}")
+                elif model.has_cube_v3:
+                    # Log grid grad norm for v3 diagnostics
+                    grid_gnorm = sum(
+                        p.grad.norm().item() for p in model.cube_v3.grid_params()
+                        if p.grad is not None
+                    )
+                    coord_spread = metrics.coord_spreads[-1] if metrics.coord_spreads else 0.0
+                    parts.append(f"grid_gn={grid_gnorm:.4f}")
+                    parts.append(f"c_spread={coord_spread:.4f}")
+                else:
+                    parts.append("k=N/A")
                 parts.append(f"lr={current_lr:.2e}")
                 tqdm.write('  ' + ' | '.join(parts))
 
