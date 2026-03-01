@@ -104,36 +104,36 @@ def _setup_logger(variant: str, scale: str, save_dir: str) -> logging.Logger:
 
 
 # ─────────────────────────────────────────────────────────
-# v3 3-Phase Training
+# v3 Alternating Block Training
 # ─────────────────────────────────────────────────────────
-# Phase 1: grid only           (steps 0 .. 2000)
-# Phase 2: grid + late layers  (steps 2000 .. 5000)
-# Phase 3: full network        (steps 5000 .. end)
+# Alternate between training the transformer and the cube
+# in short blocks, forcing mutual adaptation.
+#
+# Block 0 (transformer):  steps 0   .. T-1      train transformer, freeze cube
+# Block 1 (cube):         steps T   .. T+C-1    train cube, freeze transformer
+# Block 2 (transformer):  steps T+C .. 2T+C-1   train transformer, freeze cube
+# ...
 
-V3_PHASE1_END = 2_000
-V3_PHASE2_END = 5_000
-
-
-def _get_v3_phase(step: int) -> int:
-    """Return current training phase (1, 2, or 3) for v3."""
-    if step < V3_PHASE1_END:
-        return 1
-    if step < V3_PHASE2_END:
-        return 2
-    return 3
+DEFAULT_TRANSFORMER_BLOCK = 100
+DEFAULT_CUBE_BLOCK = 50
 
 
-def _apply_v3_phase(
-    phase: int, model: BenchmarkLM, logger: logging.Logger,
+def _get_alternating_phase(
+    step: int, transformer_block: int, cube_block: int,
+) -> str:
+    """Return 'transformer' or 'cube' based on current step."""
+    cycle = transformer_block + cube_block
+    pos = step % cycle
+    return 'transformer' if pos < transformer_block else 'cube'
+
+
+def _apply_alternating_phase(
+    phase: str, model: BenchmarkLM, logger: logging.Logger,
 ) -> None:
-    """Freeze / unfreeze parameter groups for v3 phased training.
+    """Freeze / unfreeze for alternating block training.
 
-    Phase 1: cube_v3 module only (grid + coord_net + project).
-             The project layer MUST be trainable — it's initialized to
-             near-zero (std=0.001), so if frozen it kills gradients
-             to the grid entirely (dL/dx = dL/dy @ W ≈ 0).
-    Phase 2: cube_v3 + late transformer layers + head.
-    Phase 3: Everything (full network).
+    'transformer': Train embed + early + late + ln_f + head. Freeze cube_v3.
+    'cube':        Train cube_v3 (grid + coord_net + project). Freeze rest.
     """
     def _freeze(module: nn.Module):
         for p in module.parameters():
@@ -143,22 +143,18 @@ def _apply_v3_phase(
         for p in module.parameters():
             p.requires_grad = True
 
-    if phase == 1:
-        _freeze(model)
-        _unfreeze(model.cube_v3)  # grid + coord_net + project
-    elif phase == 2:
+    if phase == 'transformer':
+        _unfreeze(model)
+        _freeze(model.cube_v3)
+    elif phase == 'cube':
         _freeze(model)
         _unfreeze(model.cube_v3)
-        _unfreeze(model.late)
-        _unfreeze(model.ln_f)
-        _unfreeze(model.head)
-    elif phase == 3:
-        _unfreeze(model)
 
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total = sum(p.numel() for p in model.parameters())
-    msg = f"PHASE {phase}: {trainable/1e6:.1f}M / {total/1e6:.1f}M params trainable"
-    logger.info(msg)
+    logger.info(
+        f"BLOCK [{phase}]: {trainable/1e6:.1f}M / {total/1e6:.1f}M trainable"
+    )
 
 
 def _compute_aux_losses(
@@ -255,6 +251,8 @@ def train(
     scale: str = 'small',
     activation_checkpointing: bool = False,
     resume_from: Optional[str] = None,
+    transformer_block: int = DEFAULT_TRANSFORMER_BLOCK,
+    cube_block: int = DEFAULT_CUBE_BLOCK,
 ) -> TrainMetrics:
     """Train a BenchmarkLM and collect metrics."""
     model = model.to(device)
@@ -375,6 +373,11 @@ def train(
     ]
     if activation_checkpointing:
         header_lines.append(f"  activation_checkpointing=enabled")
+    if is_v3:
+        header_lines.append(
+            f"  v3 alternating blocks: transformer={transformer_block} | "
+            f"cube={cube_block} (cycle={transformer_block + cube_block})"
+        )
     header_lines.append(f"{'='*70}\n")
     header = '\n'.join(header_lines)
     print(header)
@@ -383,7 +386,22 @@ def train(
     pbar = tqdm(total=total_steps, initial=start_step, desc=f"Training {variant}", unit="step",
                 dynamic_ncols=True)
 
+    # Track current alternating phase for v3
+    current_alt_phase = None
+
     while global_step < total_steps:
+        # -- v3 alternating block transitions --
+        if is_v3:
+            new_phase = _get_alternating_phase(
+                global_step, transformer_block, cube_block,
+            )
+            if new_phase != current_alt_phase:
+                current_alt_phase = new_phase
+                _apply_alternating_phase(current_alt_phase, model, logger)
+                msg = f"  --- [{current_alt_phase.upper()}] block at step {global_step} ---"
+                tqdm.write(msg)
+                logger.info(msg.strip())
+
         # Get next batch (loop over dataset)
         try:
             batch = next(data_iter)
@@ -490,6 +508,8 @@ def train(
                 elif is_v3:
                     grid_gnorm = metrics.grid_grad_norms[-1] if metrics.grid_grad_norms else 0.0
                     coord_spread = metrics.coord_spreads[-1] if metrics.coord_spreads else 0.0
+                    blk = 'T' if current_alt_phase == 'transformer' else 'C'
+                    parts.append(f"blk={blk}")
                     parts.append(f"grid_gn={grid_gnorm:.4f}")
                     parts.append(f"c_spread={coord_spread:.4f}")
                 else:

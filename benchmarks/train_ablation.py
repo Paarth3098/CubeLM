@@ -41,7 +41,7 @@ from benchmarks.configs import (
 )
 from benchmarks.model import BenchmarkLM
 from benchmarks.data import load_wikitext, load_random, load_pile_streaming
-from benchmarks.trainer import train
+from benchmarks.trainer import train, DEFAULT_TRANSFORMER_BLOCK, DEFAULT_CUBE_BLOCK
 from cubelm.v3 import CubeLMv3Config
 
 
@@ -73,6 +73,10 @@ def main():
                         help='Device (auto-detected if not set)')
     parser.add_argument('--resume', action='store_true',
                         help='Resume from latest checkpoint for each variant')
+    parser.add_argument('--transformer-block', type=int, default=None,
+                        help='v3 alternating: transformer block size (default: 100)')
+    parser.add_argument('--cube-block', type=int, default=None,
+                        help='v3 alternating: cube block size (default: 50)')
     parser.add_argument('--seed', type=int, default=42)
     args = parser.parse_args()
 
@@ -243,6 +247,8 @@ def main():
             scale=args.scale,
             activation_checkpointing=args.activation_checkpointing,
             resume_from=resume_path,
+            transformer_block=args.transformer_block or DEFAULT_TRANSFORMER_BLOCK,
+            cube_block=args.cube_block or DEFAULT_CUBE_BLOCK,
         )
 
         results[name] = metrics
