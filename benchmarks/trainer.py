@@ -5,16 +5,20 @@ Provides a single `train()` function that handles:
   - Forward/backward with gradient accumulation
   - Auxiliary losses (topological, type diversity, type specialization)
   - Warmup + cosine LR schedule
+  - v3 3-phase training (grid → grid+late → full)
   - Periodic evaluation
   - Checkpoint saving
+  - File logging per run
   - Metric collection for downstream comparison
 """
 
 import json
+import logging
 import math
 import os
 import time
 from dataclasses import dataclass, field, asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -46,6 +50,7 @@ class TrainMetrics:
     coord_spreads: List[float] = field(default_factory=list)
     step_coord_diffs: List[float] = field(default_factory=list)
     grid_grad_norms: List[float] = field(default_factory=list)
+    phases: List[int] = field(default_factory=list)
     total_time_s: float = 0.0
     total_params: int = 0
 
@@ -57,7 +62,9 @@ class TrainMetrics:
     @classmethod
     def load(cls, path: str) -> 'TrainMetrics':
         with open(path) as f:
-            return cls(**json.load(f))
+            data = json.load(f)
+            valid = {f.name for f in __import__('dataclasses').fields(cls)}
+            return cls(**{k: v for k, v in data.items() if k in valid})
 
 
 def _cosine_lr(step: int, warmup: int, total: int, lr: float) -> float:
@@ -65,6 +72,90 @@ def _cosine_lr(step: int, warmup: int, total: int, lr: float) -> float:
         return lr * step / max(warmup, 1)
     progress = (step - warmup) / max(total - warmup, 1)
     return lr * 0.5 * (1.0 + math.cos(math.pi * progress))
+
+
+# ─────────────────────────────────────────────────────────
+# File Logger
+# ─────────────────────────────────────────────────────────
+
+def _setup_logger(variant: str, scale: str, save_dir: str) -> logging.Logger:
+    """Create a file logger named after the run config.
+
+    Log file: {save_dir}/{variant}_{scale}_{timestamp}.log
+    """
+    ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+    log_name = f"{variant}_{scale}_{ts}"
+    log_path = os.path.join(save_dir, f"{log_name}.log")
+    os.makedirs(save_dir, exist_ok=True)
+
+    logger = logging.getLogger(log_name)
+    logger.setLevel(logging.INFO)
+    logger.handlers.clear()
+
+    fh = logging.FileHandler(log_path, mode='a')
+    fh.setFormatter(logging.Formatter(
+        '%(asctime)s | %(message)s', datefmt='%H:%M:%S',
+    ))
+    logger.addHandler(fh)
+    logger.propagate = False
+
+    logger.info(f"Log file: {log_path}")
+    return logger
+
+
+# ─────────────────────────────────────────────────────────
+# v3 3-Phase Training
+# ─────────────────────────────────────────────────────────
+# Phase 1: grid only           (steps 0 .. 2000)
+# Phase 2: grid + late layers  (steps 2000 .. 5000)
+# Phase 3: full network        (steps 5000 .. end)
+
+V3_PHASE1_END = 2_000
+V3_PHASE2_END = 5_000
+
+
+def _get_v3_phase(step: int) -> int:
+    """Return current training phase (1, 2, or 3) for v3."""
+    if step < V3_PHASE1_END:
+        return 1
+    if step < V3_PHASE2_END:
+        return 2
+    return 3
+
+
+def _apply_v3_phase(
+    phase: int, model: BenchmarkLM, logger: logging.Logger,
+) -> None:
+    """Freeze / unfreeze parameter groups for v3 phased training.
+
+    Phase 1: Only grid hash tables are trainable.
+    Phase 2: Grid + v3 coord/project + late transformer layers + head.
+    Phase 3: Everything (full network).
+    """
+    def _freeze(module: nn.Module):
+        for p in module.parameters():
+            p.requires_grad = False
+
+    def _unfreeze(module: nn.Module):
+        for p in module.parameters():
+            p.requires_grad = True
+
+    if phase == 1:
+        _freeze(model)
+        _unfreeze(model.cube_v3.grid)
+    elif phase == 2:
+        _freeze(model)
+        _unfreeze(model.cube_v3)
+        _unfreeze(model.late)
+        _unfreeze(model.ln_f)
+        _unfreeze(model.head)
+    elif phase == 3:
+        _unfreeze(model)
+
+    trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
+    total = sum(p.numel() for p in model.parameters())
+    msg = f"PHASE {phase}: {trainable/1e6:.1f}M / {total/1e6:.1f}M params trainable"
+    logger.info(msg)
 
 
 def _compute_aux_losses(
@@ -166,7 +257,10 @@ def train(
     model = model.to(device)
     model.train()
 
-    # Optimizer — separate param groups for cube vs transformer
+    # ── File logger ──
+    logger = _setup_logger(variant, scale, save_dir)
+
+    # ── Optimizer — separate param groups per architecture ──
     if cube_config is not None and model.has_cube:
         optimizer = torch.optim.AdamW([
             {'params': list(model.cube.grid_params()), 'lr': lr * 0.1,
@@ -179,14 +273,28 @@ def train(
             ], 'lr': lr, 'weight_decay': 0.1},
         ])
     elif model.has_cube_v3:
+        # v3: granular groups for phased training
+        #   0 = grid hash tables     (always active, lr * 0.3, no decay)
+        #   1 = v3 coord_net+project  (phase 2+)
+        #   2 = late layers + head    (phase 2+)
+        #   3 = early layers + embed  (phase 3+)
+        late_params = [
+            p for n, p in model.named_parameters()
+            if any(k in n for k in ('late.', 'ln_f.', 'head.'))
+        ]
+        early_params = [
+            p for n, p in model.named_parameters()
+            if any(k in n for k in ('early.', 'embed.', 'pos_embed.'))
+        ]
         optimizer = torch.optim.AdamW([
-            {'params': list(model.cube_v3.grid_params()), 'lr': lr * 0.3,
-             'weight_decay': 0.0},
-            {'params': list(model.cube_v3.non_grid_params()), 'lr': lr},
-            {'params': [
-                p for n, p in model.named_parameters()
-                if 'cube_v3' not in n
-            ], 'lr': lr, 'weight_decay': 0.1},
+            {'params': list(model.cube_v3.grid_params()),
+             'lr': lr * 0.3, 'weight_decay': 0.0},
+            {'params': list(model.cube_v3.non_grid_params()),
+             'lr': lr},
+            {'params': late_params,
+             'lr': lr, 'weight_decay': 0.1},
+            {'params': early_params,
+             'lr': lr, 'weight_decay': 0.1},
         ])
     else:
         optimizer = torch.optim.AdamW(
@@ -208,6 +316,10 @@ def train(
         scale=scale,
         total_params=model.param_count(),
     )
+
+    # ── v3 phased training ──
+    current_phase = 0  # sentinel; set on first iteration
+    is_v3 = model.has_cube_v3
 
     # ── Resume from checkpoint ──
     start_step = 0
@@ -253,19 +365,40 @@ def train(
     micro_step = 0
 
     amp_status = f"{amp_dtype}" if use_amp else "off"
-    print(f"\n{'='*70}")
-    print(f"  Training: {variant} | scale={scale} | "
-          f"{model.param_count()/1e6:.1f}M params | device={device}")
-    print(f"  steps={total_steps} | batch={train_loader.batch_size} | "
-          f"grad_accum={gradient_accumulation} | AMP={amp_status}")
+    header_lines = [
+        f"\n{'='*70}",
+        f"  Training: {variant} | scale={scale} | "
+        f"{model.param_count()/1e6:.1f}M params | device={device}",
+        f"  steps={total_steps} | batch={train_loader.batch_size} | "
+        f"grad_accum={gradient_accumulation} | AMP={amp_status}",
+    ]
     if activation_checkpointing:
-        print(f"  activation_checkpointing=enabled")
-    print(f"{'='*70}\n")
+        header_lines.append(f"  activation_checkpointing=enabled")
+    if is_v3:
+        header_lines.append(
+            f"  v3 phases: grid-only<{V3_PHASE1_END} | "
+            f"+late<{V3_PHASE2_END} | full>={V3_PHASE2_END}"
+        )
+    header_lines.append(f"{'='*70}\n")
+    header = '\n'.join(header_lines)
+    print(header)
+    logger.info(header)
 
     pbar = tqdm(total=total_steps, initial=start_step, desc=f"Training {variant}", unit="step",
                 dynamic_ncols=True)
 
     while global_step < total_steps:
+        # ── v3 phase transitions ──
+        if is_v3:
+            new_phase = _get_v3_phase(global_step)
+            if new_phase != current_phase:
+                current_phase = new_phase
+                _apply_v3_phase(current_phase, model, logger)
+                phase_msg = f"  ─── PHASE {current_phase} at step {global_step} ───"
+                tqdm.write(phase_msg)
+                logger.info(phase_msg.strip())
+                metrics.phases.append(global_step)
+
         # Get next batch (loop over dataset)
         try:
             batch = next(data_iter)
@@ -368,19 +501,18 @@ def train(
                     parts.append(f"ent={ent_val:.3f}")
                 if cube_result is not None:
                     parts.append(f"k={cube_result.k_values.float().mean():.1f}")
-                elif model.has_cube_v3:
-                    # Log grid grad norm for v3 diagnostics
-                    grid_gnorm = sum(
-                        p.grad.norm().item() for p in model.cube_v3.grid_params()
-                        if p.grad is not None
-                    )
+                elif is_v3:
+                    grid_gnorm = metrics.grid_grad_norms[-1] if metrics.grid_grad_norms else 0.0
                     coord_spread = metrics.coord_spreads[-1] if metrics.coord_spreads else 0.0
+                    parts.append(f"ph={current_phase}")
                     parts.append(f"grid_gn={grid_gnorm:.4f}")
                     parts.append(f"c_spread={coord_spread:.4f}")
                 else:
                     parts.append("k=N/A")
                 parts.append(f"lr={current_lr:.2e}")
-                tqdm.write('  ' + ' | '.join(parts))
+                line = '  ' + ' | '.join(parts)
+                tqdm.write(line)
+                logger.info(line.strip())
 
             accumulated_loss = 0.0
             global_step += 1
@@ -397,8 +529,10 @@ def train(
                 metrics.eval_steps.append(global_step)
                 metrics.eval_losses.append(ev['eval_loss'])
                 metrics.eval_ppls.append(ev['eval_ppl'])
-                tqdm.write(f"  >>> EVAL step {global_step}: "
-                           f"loss={ev['eval_loss']:.4f} ppl={ev['eval_ppl']:.2f}")
+                eval_msg = (f"  >>> EVAL step {global_step}: "
+                            f"loss={ev['eval_loss']:.4f} ppl={ev['eval_ppl']:.2f}")
+                tqdm.write(eval_msg)
+                logger.info(eval_msg.strip())
 
             # Save
             if global_step % save_every == 0:
@@ -412,7 +546,9 @@ def train(
                     'scaler': scaler.state_dict(),
                     'metrics': asdict(metrics),
                 }, ckpt_path)
-                tqdm.write(f"  >>> Saved {ckpt_path}")
+                save_msg = f"  >>> Saved {ckpt_path}"
+                tqdm.write(save_msg)
+                logger.info(save_msg.strip())
 
     pbar.close()
     metrics.total_time_s = time.time() - start_time
@@ -424,13 +560,22 @@ def train(
         metrics.eval_steps.append(global_step)
         metrics.eval_losses.append(ev['eval_loss'])
         metrics.eval_ppls.append(ev['eval_ppl'])
-        print(f"\n  FINAL EVAL: loss={ev['eval_loss']:.4f} "
-              f"ppl={ev['eval_ppl']:.2f}")
+        final_msg = (f"  FINAL EVAL: loss={ev['eval_loss']:.4f} "
+                     f"ppl={ev['eval_ppl']:.2f}")
+        print(f"\n{final_msg}")
+        logger.info(final_msg)
 
     # Save metrics
     metrics_path = os.path.join(save_dir, variant, 'metrics.json')
     metrics.save(metrics_path)
-    print(f"  Metrics saved to {metrics_path}")
-    print(f"  Total time: {metrics.total_time_s/60:.1f} min\n")
+    summary = (f"  Metrics saved to {metrics_path}\n"
+               f"  Total time: {metrics.total_time_s/60:.1f} min")
+    print(summary + '\n')
+    logger.info(summary)
+
+    # Clean up logger file handles
+    for h in logger.handlers[:]:
+        h.close()
+        logger.removeHandler(h)
 
     return metrics

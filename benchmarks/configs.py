@@ -209,7 +209,7 @@ TRAIN_HPARAMS_MAX8GB = dict(
     total_steps=50_000,         # ~819M tokens (2.96 tok/param)
     warmup_steps=2_000,
     eval_every=1_000,
-    save_every=10_000,
+    save_every=3_000,           # checkpoint every 3K steps
     clip_grad_norm=1.0,
     seed=42,
 )
