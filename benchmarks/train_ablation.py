@@ -187,6 +187,8 @@ def main():
     # Train each variant
     results = {}
     for name, cube_config in variants.items():
+        is_v3 = isinstance(cube_config, CubeLMv3Config)
+
         print(f"\n{'#'*70}")
         print(f"  VARIANT: {name}  |  SCALE: {args.scale}")
         if cube_config is None:
@@ -208,9 +210,6 @@ def main():
         torch.manual_seed(args.seed)  # same init for all variants
 
         model_hparams = get_model_hparams(name, scale=args.scale)
-
-        # v3 uses cube_v3_config instead of cube_config
-        is_v3 = isinstance(cube_config, CubeLMv3Config)
         model = BenchmarkLM(
             cube_config=None if is_v3 else cube_config,
             cube_v3_config=cube_config if is_v3 else None,
