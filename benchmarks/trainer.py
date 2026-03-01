@@ -92,7 +92,7 @@ def _setup_logger(variant: str, scale: str, save_dir: str) -> logging.Logger:
     logger.setLevel(logging.INFO)
     logger.handlers.clear()
 
-    fh = logging.FileHandler(log_path, mode='a')
+    fh = logging.FileHandler(log_path, mode='a', encoding='utf-8')
     fh.setFormatter(logging.Formatter(
         '%(asctime)s | %(message)s', datefmt='%H:%M:%S',
     ))
@@ -394,7 +394,7 @@ def train(
             if new_phase != current_phase:
                 current_phase = new_phase
                 _apply_v3_phase(current_phase, model, logger)
-                phase_msg = f"  ─── PHASE {current_phase} at step {global_step} ───"
+                phase_msg = f"  --- PHASE {current_phase} at step {global_step} ---"
                 tqdm.write(phase_msg)
                 logger.info(phase_msg.strip())
                 metrics.phases.append(global_step)
