@@ -68,11 +68,20 @@ class CubeLMv3Module(nn.Module):
         self.project = nn.Linear(
             self.grid.total_feature_dim, config.d_model, bias=False,
         )
+        # Learned gate: controls how much grid output mixes into the
+        # transformer stream.  sigmoid(gate_bias) = mixing ratio.
+        # Init gate_bias=0.0 → sigmoid(0)=0.5 → grid has a 50% voice
+        # from step 0.  The model can push it toward 0 (ignore grid)
+        # or toward 1 (rely on grid).  Gradient flows strongly through
+        # the gate to tell the grid WHAT to store.
+        self.gate_proj = nn.Linear(config.d_model, config.d_model)
         self._init_weights()
 
     def _init_weights(self):
-        """Small init so v3 starts near identity (bias ≈ 0)."""
-        nn.init.normal_(self.project.weight, std=0.001)
+        """Init so grid has a meaningful voice from step 0."""
+        nn.init.normal_(self.project.weight, std=0.02)
+        nn.init.normal_(self.gate_proj.weight, std=0.02)
+        nn.init.zeros_(self.gate_proj.bias)  # sigmoid(0) = 0.5
         for m in self.coord_net:
             if isinstance(m, nn.Linear):
                 nn.init.normal_(m.weight, std=0.02)
@@ -90,25 +99,27 @@ class CubeLMv3Module(nn.Module):
 
     def forward(
         self, x: torch.Tensor,
-    ) -> Tuple[torch.Tensor, Optional[List[torch.Tensor]]]:
+    ) -> Tuple[torch.Tensor, Optional[List[torch.Tensor]], float]:
         """Apply chunked retrieval.
 
         Args:
             x: (B, S, d_model) from early transformer layers.
 
         Returns:
-            out:    (B, S, d_model) — augmented token representations.
-            coords: list of (B, n_lookups, 3) per chunk, or None.
+            out:       (B, S, d_model) — augmented token representations.
+            coords:    list of (B, n_lookups, 3) per chunk, or None.
+            mean_gate: average gate value across chunks (0–1).
         """
         B, S, D = x.shape
         N = self.N
         n_chunks = S // N
 
         if n_chunks < 2:
-            return x, None
+            return x, None, 0.5
 
         out = x.clone()
         all_coords: List[torch.Tensor] = []
+        gate_vals: List[float] = []
 
         for i in range(n_chunks - 1):
             # 1. Pool chunk i
@@ -121,13 +132,24 @@ class CubeLMv3Module(nn.Module):
             # 3. Look up grid
             feat, _ = self.grid(coords)  # (B, n_lookups, feat_dim)
 
-            # 4. Average lookups → project
+            # 4. Average lookups → project to d_model
             feat = feat.mean(dim=1)  # (B, feat_dim)
-            bias = self.project(feat)  # (B, d_model)
+            grid_feat = self.project(feat)  # (B, d_model)
 
-            # 5. Augment next chunk
-            out[:, (i + 1) * N : (i + 2) * N, :] += bias.unsqueeze(1)
+            # 5. Gated fusion: gate decides how much grid helps
+            #    gate = sigmoid(gate_proj(chunk_repr))  ∈ (0, 1)
+            #    Starts at 0.5 — grid has a real voice from step 0.
+            #    Gradient flows through gate → project → grid,
+            #    telling the grid WHAT to store based on utility.
+            next_chunk = x[:, (i + 1) * N : (i + 2) * N, :]   # (B, N, D) original
+            gate = torch.sigmoid(self.gate_proj(chunk_repr))    # (B, D)
+            out[:, (i + 1) * N : (i + 2) * N, :] = (
+                (1 - gate).unsqueeze(1) * next_chunk
+                + gate.unsqueeze(1) * grid_feat.unsqueeze(1)
+            )
 
             all_coords.append(coords.detach())
+            gate_vals.append(gate.mean().item())
 
-        return out, all_coords
+        mean_gate = sum(gate_vals) / len(gate_vals) if gate_vals else 0.5
+        return out, all_coords, mean_gate

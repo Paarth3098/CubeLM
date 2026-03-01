@@ -250,10 +250,11 @@ class BenchmarkLM(nn.Module):
             else:
                 x = block(x, attn_mask=causal_mask)
 
-        # ── CubeLM v3: chunked retrieval (additive, no special tokens) ──
+        # ── CubeLM v3: chunked retrieval (gated fusion) ──
         v3_coords = None
+        v3_gate = 0.5
         if self.has_cube_v3:
-            x, v3_coords = self.cube_v3(x)
+            x, v3_coords, v3_gate = self.cube_v3(x)
 
         if self.has_cube:
             n_seg = self.cube.config.n_causal_segments
@@ -305,7 +306,7 @@ class BenchmarkLM(nn.Module):
             x = x[:, total_cube:, :]  # strip cube tokens
 
         logits = self.head(self.ln_f(x))
-        return logits, cube_result, v3_coords
+        return logits, cube_result, v3_coords, v3_gate
 
     def param_count(self) -> int:
         return sum(p.numel() for p in self.parameters())

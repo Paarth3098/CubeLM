@@ -215,7 +215,7 @@ def evaluate(
             break
         ids = batch['input_ids'].to(device)
         with torch.amp.autocast('cuda', enabled=use_amp, dtype=amp_dtype):
-            logits, _, _ = model(ids)
+            logits, _, _, _ = model(ids)
             loss = F.cross_entropy(
                 logits[:, :-1].reshape(-1, model.vocab_size),
                 ids[:, 1:].reshape(-1),
@@ -413,7 +413,7 @@ def train(
 
         # Forward (with optional AMP autocast)
         with torch.amp.autocast('cuda', enabled=use_amp, dtype=amp_dtype):
-            logits, cube_result, v3_coords = model(ids)
+            logits, cube_result, v3_coords, v3_gate = model(ids)
             lm_loss = F.cross_entropy(
                 logits[:, :-1].reshape(-1, model.vocab_size),
                 ids[:, 1:].reshape(-1),
@@ -512,6 +512,7 @@ def train(
                     parts.append(f"blk={blk}")
                     parts.append(f"grid_gn={grid_gnorm:.4f}")
                     parts.append(f"c_spread={coord_spread:.4f}")
+                    parts.append(f"gate={v3_gate:.3f}")
                 else:
                     parts.append("k=N/A")
                 parts.append(f"lr={current_lr:.2e}")
