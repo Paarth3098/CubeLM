@@ -114,8 +114,8 @@ def _setup_logger(variant: str, scale: str, save_dir: str) -> logging.Logger:
 # Block 2 (transformer):  steps T+C .. 2T+C-1   train transformer, freeze cube
 # ...
 
-DEFAULT_TRANSFORMER_BLOCK = 100
-DEFAULT_CUBE_BLOCK = 50
+DEFAULT_TRANSFORMER_BLOCK = 1000
+DEFAULT_CUBE_BLOCK = 500
 
 
 def _get_alternating_phase(
