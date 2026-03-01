@@ -450,6 +450,15 @@ def train(
 
             scaler.unscale_(optimizer)
             nn.utils.clip_grad_norm_(model.parameters(), clip_grad_norm)
+
+            # v3 grid gradient norms (must read BEFORE zero_grad)
+            if model.has_cube_v3:
+                gnorm = sum(
+                    p.grad.norm().item() for p in model.cube_v3.grid_params()
+                    if p.grad is not None
+                )
+                metrics.grid_grad_norms.append(gnorm)
+
             scaler.step(optimizer)
             scaler.update()
             optimizer.zero_grad()
@@ -474,14 +483,6 @@ def train(
             if v3_coords is not None and len(v3_coords) > 0:
                 all_c = torch.cat(v3_coords, dim=1)  # (B, n_chunks * n_lookups, 3)
                 metrics.coord_spreads[-1] = all_c.std(dim=1).mean().item()
-
-            # v3 grid gradient norms
-            if model.has_cube_v3:
-                gnorm = sum(
-                    p.grad.norm().item() for p in model.cube_v3.grid_params()
-                    if p.grad is not None
-                )
-                metrics.grid_grad_norms.append(gnorm)
 
             # Step coord divergence
             K = cube_config.K_per_step if cube_config else 0
