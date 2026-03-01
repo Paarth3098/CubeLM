@@ -128,8 +128,11 @@ def _apply_v3_phase(
 ) -> None:
     """Freeze / unfreeze parameter groups for v3 phased training.
 
-    Phase 1: Only grid hash tables are trainable.
-    Phase 2: Grid + v3 coord/project + late transformer layers + head.
+    Phase 1: cube_v3 module only (grid + coord_net + project).
+             The project layer MUST be trainable — it's initialized to
+             near-zero (std=0.001), so if frozen it kills gradients
+             to the grid entirely (dL/dx = dL/dy @ W ≈ 0).
+    Phase 2: cube_v3 + late transformer layers + head.
     Phase 3: Everything (full network).
     """
     def _freeze(module: nn.Module):
@@ -142,7 +145,7 @@ def _apply_v3_phase(
 
     if phase == 1:
         _freeze(model)
-        _unfreeze(model.cube_v3.grid)
+        _unfreeze(model.cube_v3)  # grid + coord_net + project
     elif phase == 2:
         _freeze(model)
         _unfreeze(model.cube_v3)
