@@ -77,7 +77,7 @@ def benchmark_training_throughput(
 
     # Warmup
     for _ in range(n_warmup):
-        logits, _, _ = model(ids)
+        logits, *_ = model(ids)
         loss = logits.sum()
         loss.backward()
         optimizer.step()
@@ -88,7 +88,7 @@ def benchmark_training_throughput(
     # Measure
     start = time.perf_counter()
     for _ in range(n_measure):
-        logits, _ = model(ids)
+        logits, *_ = model(ids)
         loss = logits.sum()
         loss.backward()
         optimizer.step()
@@ -122,7 +122,7 @@ def benchmark_vram(
     torch.cuda.empty_cache()
 
     ids = torch.randint(0, model.vocab_size, (batch_size, seq_len), device=device)
-    logits, _ = model(ids)
+    logits, *_ = model(ids)
     loss = logits.sum()
     loss.backward()
 

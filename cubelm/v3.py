@@ -99,26 +99,28 @@ class CubeLMv3Module(nn.Module):
 
     def forward(
         self, x: torch.Tensor,
-    ) -> Tuple[torch.Tensor, Optional[List[torch.Tensor]], float]:
+    ) -> Tuple[torch.Tensor, Optional[List[torch.Tensor]], Optional[List[torch.Tensor]], float]:
         """Apply chunked retrieval.
 
         Args:
             x: (B, S, d_model) from early transformer layers.
 
         Returns:
-            out:       (B, S, d_model) — augmented token representations.
-            coords:    list of (B, n_lookups, 3) per chunk, or None.
-            mean_gate: average gate value across chunks (0–1).
+            out:          (B, S, d_model) — augmented token representations.
+            coords:       list of detached (B, n_lookups, 3) for logging.
+            live_coords:  list of live (B, n_lookups, 3) for diversity loss.
+            mean_gate:    average gate value across chunks (0–1).
         """
         B, S, D = x.shape
         N = self.N
         n_chunks = S // N
 
         if n_chunks < 2:
-            return x, None, 0.5
+            return x, None, None, 0.5
 
         out = x.clone()
         all_coords: List[torch.Tensor] = []
+        live_coords: List[torch.Tensor] = []
         gate_vals: List[float] = []
 
         for i in range(n_chunks - 1):
@@ -137,10 +139,6 @@ class CubeLMv3Module(nn.Module):
             grid_feat = self.project(feat)  # (B, d_model)
 
             # 5. Gated fusion: gate decides how much grid helps
-            #    gate = sigmoid(gate_proj(chunk_repr))  ∈ (0, 1)
-            #    Starts at 0.5 — grid has a real voice from step 0.
-            #    Gradient flows through gate → project → grid,
-            #    telling the grid WHAT to store based on utility.
             next_chunk = x[:, (i + 1) * N : (i + 2) * N, :]   # (B, N, D) original
             gate = torch.sigmoid(self.gate_proj(chunk_repr))    # (B, D)
             out[:, (i + 1) * N : (i + 2) * N, :] = (
@@ -149,7 +147,8 @@ class CubeLMv3Module(nn.Module):
             )
 
             all_coords.append(coords.detach())
+            live_coords.append(coords)  # keep graph for diversity loss
             gate_vals.append(gate.mean().item())
 
         mean_gate = sum(gate_vals) / len(gate_vals) if gate_vals else 0.5
-        return out, all_coords, mean_gate
+        return out, all_coords, live_coords, mean_gate

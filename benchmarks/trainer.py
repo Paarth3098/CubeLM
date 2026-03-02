@@ -221,7 +221,7 @@ def evaluate(
             break
         ids = batch['input_ids'].to(device)
         with torch.amp.autocast('cuda', enabled=use_amp, dtype=amp_dtype):
-            logits, _, _, _ = model(ids)
+            logits, _, _, _, _ = model(ids)
             loss = F.cross_entropy(
                 logits[:, :-1].reshape(-1, model.vocab_size),
                 ids[:, 1:].reshape(-1),
@@ -280,11 +280,10 @@ def train(
             ], 'lr': lr, 'weight_decay': 0.1},
         ])
     elif model.has_cube_v3:
-        # v3: granular groups for phased training
-        #   0 = grid hash tables     (always active, lr * 0.3, no decay)
-        #   1 = v3 coord_net+project  (phase 2+)
-        #   2 = late layers + head    (phase 2+)
-        #   3 = early layers + embed  (phase 3+)
+        # v3: joint training — no alternating freeze.
+        # Grid gets high LR (lr * 10) because entries are raw features,
+        # not weight matrices.  Short gradient path (3 hops) means
+        # joint training works fine without tricks.
         late_params = [
             p for n, p in model.named_parameters()
             if any(k in n for k in ('late.', 'ln_f.', 'head.'))
@@ -295,7 +294,7 @@ def train(
         ]
         optimizer = torch.optim.AdamW([
             {'params': list(model.cube_v3.grid_params()),
-             'lr': lr * 0.3, 'weight_decay': 0.0},
+             'lr': lr * 10, 'weight_decay': 0.0},
             {'params': list(model.cube_v3.non_grid_params()),
              'lr': lr},
             {'params': late_params,
@@ -381,8 +380,8 @@ def train(
         header_lines.append(f"  activation_checkpointing=enabled")
     if is_v3:
         header_lines.append(
-            f"  v3 alternating blocks: transformer={transformer_block} | "
-            f"cube={cube_block} (cycle={transformer_block + cube_block})"
+            f"  v3 joint training | grid_lr={lr * 10:.2e} | "
+            f"coord_diversity_loss=0.1"
         )
     header_lines.append(f"{'='*70}\n")
     header = '\n'.join(header_lines)
@@ -396,17 +395,10 @@ def train(
     current_alt_phase = None
 
     while global_step < total_steps:
-        # -- v3 alternating block transitions --
-        if is_v3:
-            new_phase = _get_alternating_phase(
-                global_step, transformer_block, cube_block,
-            )
-            if new_phase != current_alt_phase:
-                current_alt_phase = new_phase
-                _apply_alternating_phase(current_alt_phase, model, logger)
-                msg = f"  --- [{current_alt_phase.upper()}] block at step {global_step} ---"
-                tqdm.write(msg)
-                logger.info(msg.strip())
+        # -- v3: joint training (no alternating freeze) --
+        # All params train every step.  The 3-hop gradient path is
+        # short enough for joint optimisation and avoids stale Adam
+        # momentum caused by alternating freeze/unfreeze.
 
         # Get next batch (loop over dataset)
         try:
@@ -419,7 +411,7 @@ def train(
 
         # Forward (with optional AMP autocast)
         with torch.amp.autocast('cuda', enabled=use_amp, dtype=amp_dtype):
-            logits, cube_result, v3_coords, v3_gate = model(ids)
+            logits, cube_result, v3_coords, v3_live_coords, v3_gate = model(ids)
             lm_loss = F.cross_entropy(
                 logits[:, :-1].reshape(-1, model.vocab_size),
                 ids[:, 1:].reshape(-1),
@@ -438,6 +430,15 @@ def train(
             else:
                 aux = {}
                 aux_total = 0.0
+
+            # v3 coordinate diversity loss — penalise all chunks
+            # mapping to the same coordinate (c_spread collapse).
+            # Uses live_coords (with grad) so the coord_net learns.
+            if is_v3 and v3_live_coords is not None and len(v3_live_coords) > 1:
+                all_c = torch.cat(v3_live_coords, dim=1)  # (B, n_chunks*n_lookups, 3)
+                coord_var = all_c.var(dim=1).mean()        # mean variance across batch
+                coord_div_loss = -0.1 * coord_var          # maximise spread
+                aux_total = aux_total + coord_div_loss
 
             total_loss = (lm_loss + aux_total) / gradient_accumulation
 
@@ -514,8 +515,6 @@ def train(
                 elif is_v3:
                     grid_gnorm = metrics.grid_grad_norms[-1] if metrics.grid_grad_norms else 0.0
                     coord_spread = metrics.coord_spreads[-1] if metrics.coord_spreads else 0.0
-                    blk = 'T' if current_alt_phase == 'transformer' else 'C'
-                    parts.append(f"blk={blk}")
                     parts.append(f"grid_gn={grid_gnorm:.4f}")
                     parts.append(f"c_spread={coord_spread:.4f}")
                     parts.append(f"gate={v3_gate:.3f}")
