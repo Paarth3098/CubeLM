@@ -138,12 +138,14 @@ class CubeLMv3Module(nn.Module):
             feat = feat.mean(dim=1)  # (B, feat_dim)
             grid_feat = self.project(feat)  # (B, d_model)
 
-            # 5. Gated fusion: gate decides how much grid helps
-            next_chunk = x[:, (i + 1) * N : (i + 2) * N, :]   # (B, N, D) original
+            # 5. Additive gating: grid adds on top, never attenuates transformer.
+            #    Transformer signal always flows at full strength.
+            #    gate → 0 means "grid adds nothing" (harmless).
+            #    No negative feedback loop — transformer has no incentive
+            #    to kill gate since its own signal isn't competing.
             gate = torch.sigmoid(self.gate_proj(chunk_repr))    # (B, D)
-            out[:, (i + 1) * N : (i + 2) * N, :] = (
-                (1 - gate).unsqueeze(1) * next_chunk
-                + gate.unsqueeze(1) * grid_feat.unsqueeze(1)
+            out[:, (i + 1) * N : (i + 2) * N, :] += (
+                gate.unsqueeze(1) * grid_feat.unsqueeze(1)
             )
 
             all_coords.append(coords.detach())
